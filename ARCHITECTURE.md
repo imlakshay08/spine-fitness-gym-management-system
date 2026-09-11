@@ -75,12 +75,13 @@ This document is the on-ramp for anyone touching the codebase for the first time
   - **Public TCP proxy:** `zephyr.proxy.rlwy.net:31443 → 3306` — how TablePlus connects from a laptop. This means **the database is reachable from the public internet**, with the MySQL credentials as the only thing in front of it. Convenient for the hand-run SQL in [db/manual/](db/manual/); worth deleting from the service's Networking settings when it is not actively needed.
 
   The app's own connection env vars are still named `MYSQL_ADDON_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` — that prefix is CleverCloud's convention, left over from an earlier host. The names are legacy; the values point at Railway. Railway also injects `MYSQLHOST` / `MYSQLUSER` / `MYSQLPASSWORD` / `MYSQLPORT` / `MYSQLDATABASE` and `MYSQL_URL`, which the app does not read.
-- **Backups:** Railway's Backups tab on the MySQL service. This is the only backup mechanism — there is no application-level dump.
+- **Backups: there are none.** Railway's Backups tab on the MySQL service reads *"Backups and point-in-time recovery (PITR) are only available for customers on the Pro plan"*, and the service shows **No Backups**. Nothing else takes a copy either — there is no application-level dump and no cron job doing one. Until the plan is upgraded or a scheduled `mysqldump` is running, a lost volume means a lost gym: 251 members, every subscription, every payment and every stored fingerprint template. See `db/README-backups.md` (or `backup-spine-db.ps1`) for the manual dump procedure over the public TCP proxy.
 - **Local development:** uses `127.0.0.1:3306` MySQL, `database: spinefitness_bckup5` for both dev and test ([config/database.yml](config/database.yml)). Both dev and production connect with `encoding: utf8mb4` — `utf8` maps to utf8mb3 and silently drops 4-byte emoji arriving from WhatsApp.
 - **Cron:** external service [cron-job.org](https://cron-job.org) hits six endpoints with a `?token=…` URL parameter (validated against `ENV['CRON_SECRET']` in constant time):
 
   | Endpoint | Schedule (IST) |
   |---|---|
+  | `/cron/send_staff_morning` | daily 06:15 (00:45 UTC) |
   | `/cron/send_expiry_whatsapp` | daily 10:00 |
   | `/cron/send_owner_daily_report` | daily 22:30 |
   | `/cron/send_owner_monthly_report` | 1st of month 09:00 |
@@ -100,7 +101,7 @@ This document is the on-ramp for anyone touching the codebase for the first time
 | **Interakt API** (legacy) | Outbound | [app/services/interakt/send_whatsapp.rb](app/services/interakt/send_whatsapp.rb) — kept for reference, no longer used |
 | **Interakt webhooks** (legacy) | Inbound | [app/controllers/webhooks/interakt_controller.rb](app/controllers/webhooks/interakt_controller.rb) |
 | **CallMeBot** (legacy) | Outbound | [app/services/whatsapp_service.rb](app/services/whatsapp_service.rb) — early prototype, unused |
-| **cron-job.org** | Inbound | `/cron/send_expiry_whatsapp`, `/cron/sync_subscription_status` |
+| **cron-job.org** | Inbound | Six scheduled endpoints — see the table in §1.2 |
 | **Python bridge (LAN)** | Inbound | `/api/biometric_attendances`, `/api/biometric_mappings`, `/api/access_status` |
 | **ZKTeco ADMS protocol** | Inbound | `/iclock/cdata`, `/iclock/getrequest` — alternative ingestion path if the device is configured to push directly. See [app/controllers/api/adms_controller.rb](app/controllers/api/adms_controller.rb). |
 | ~~**Bunny.net storage**~~ (removed) | — | Was referenced by dead upload helpers with a hard-coded key. Deleted 2026-08-30; the gym product stores no photos. |
@@ -302,6 +303,7 @@ app/
 │   ├── cron_controller.rb            # Six endpoints called by cron-job.org
 │   ├── whatsapp_logs_controller.rb   # Member message history + delivery stats
 │   ├── whatsapp_inbox_controller.rb  # Two-way conversation view
+│   ├── notifications_controller.rb   # JSON feed for the header bell
 │   ├── pages_controller.rb           # Privacy page
 │   ├── concerns/
 │   │   ├── bridge_authentication.rb  # Bearer token for /api/*, staged by env var
@@ -355,7 +357,10 @@ app/
 │   ├── alerts/
 │   │   ├── gym_clock.rb              # Opening hours — alerts only fire when open
 │   │   ├── biometric_watch.rb        # Bridge liveness + per-audience instructions
-│   │   └── staff_digest.rb           # Monday absentee / data-quality split
+│   │   ├── staff_digest.rb           # Monday absentee / data-quality split
+│   │   └── expiry_digest.rb          # Daily morning list for the desk
+│   ├── notifications/
+│   │   └── feed.rb                   # Header bell — live conditions, no table
 │   ├── reports/
 │   │   ├── gym_report_base.rb        # Shared IST date maths and member sets
 │   │   ├── daily_gym_report.rb
@@ -499,7 +504,8 @@ Business logic is split unevenly:
    - [app/services/meta/send_whatsapp.rb](app/services/meta/send_whatsapp.rb) — `send_template(phone:, template:, body_values:, document:)`, `upload_media`
    - [app/services/whatsapp_templates.rb](app/services/whatsapp_templates.rb) — **single source of truth** for all six templates: wording, label, icon, parameter order. The sender and the WhatsApp Logs screen both read from it so they cannot drift. `INTERNAL` lists the templates that are not member correspondence (owner reports, staff alerts) and are therefore hidden from the logs screen.
    - `app/services/reports/` — `GymReportBase` (shared IST date maths and member sets), `DailyGymReport`, `MonthlyGymReport`, `GymReportPdf`, `StaffFollowupPdf`
-   - `app/services/alerts/` — `GymClock` (when the gym is open: 06:30–11:30 and 17:00–21:30 IST, **mornings only on Sunday**; it is the sole gate on whether an outage alert fires, and it resolves everything in IST so the day-of-week is never decided by the caller's zone), `BiometricWatch` (is the bridge alive, and what should each audience do about it), `StaffDigest` (the Monday absentee/data-quality split)
+   - `app/services/alerts/` — `GymClock` (when the gym is open: 06:30–11:30 and 17:00–21:30 IST on Mon–Sat, and **07:30–11:30 only on Sunday** — an hour later, with no evening session; it is the sole gate on whether an outage alert fires, and it resolves everything in IST so the day-of-week is never decided by the caller's zone), `BiometricWatch` (is the bridge alive, and what should each audience do about it), `StaffDigest` (the Monday absentee/data-quality split), `ExpiryDigest` (the daily morning list: finishing today and finished yesterday)
+   - `app/services/notifications/feed.rb` — what the header bell shows. Live **conditions**, not an event log, and deliberately no notifications table: a condition clears itself when the thing is fixed, so there is nothing to mark as read and nothing to prune. The two expensive signals are cached in-process for 3 minutes because the header renders on every page.
    - [app/services/receipts/subscription_receipt_pdf.rb](app/services/receipts/subscription_receipt_pdf.rb)
    - Legacy, unused: `interakt/send_whatsapp.rb`, `whatsapp_service.rb`, `subscription_reminder.rb` (CallMeBot era)
 
@@ -549,7 +555,8 @@ Modules roughly map 1-to-1 with controllers and sidebar items.
 | **Company** | `company` | Tenant settings (logo, signature, declaration text). |
 | **WhatsApp Logs** | `whatsapp_logs` | Member communication history with delivery status, filters and summary cards. Two guards keep internal traffic out: the `WhatsappTemplates::INTERNAL` name list, and a structural `wl_member_id IS NOT NULL` check — every member message records a member id and nothing internal does, so a template rename cannot leak owner reports or staff alerts onto the screen again. |
 | **WhatsApp Inbox** | `whatsapp_inbox` | Two-way conversation view. Merges inbound messages, staff replies and automated sends into one IST-ordered timeline; polls every 5s; renders images, video, audio, documents, stickers and reactions; enforces Meta's 24-hour customer service window before allowing a free-form reply. |
-| **Cron endpoints** | `cron` | Six token-gated endpoints — see §1.2 for the schedule table. |
+| **Notification bell** | `notifications` | `GET /notifications` returns the current conditions as JSON; the header polls it every 60s and on click. Nothing is stored and nothing is marked read — items disappear when the underlying problem is fixed. The badge counts only act-now items (bridge offline, unread WhatsApp, failed sends, memberships finishing); standing lists (dues, absentees, missing fingerprints) are shown but not counted, so the badge never sits permanently at a number nobody reads. |
+| **Cron endpoints** | `cron` | Seven token-gated endpoints — see §1.2 for the schedule table. |
 | **Biometric API** | `api/biometric_attendances`, `api/biometric_mappings`, `api/access_status` | The contract with the Python bridge. |
 | **ADMS endpoint** | `api/adms` | Native ZKTeco "ADMS" push protocol fallback at `/iclock/cdata`. |
 | **Webhooks** | `webhooks/meta`, `webhooks/interakt` | Inbound WhatsApp delivery-status events. |

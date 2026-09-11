@@ -38,7 +38,7 @@ A centralized web platform where gym administrators manage everything digitally 
 | **Biometric Bridge** | Python 3 (pyzk + Flask) — runs on gym laptop |
 | **WhatsApp API** | Meta WhatsApp Cloud API (direct integration, two-way) |
 | **PDF Reports** | Prawn 1.2.1 + prawn-table |
-| **Scheduling** | cron-job.org (six endpoints) |
+| **Scheduling** | cron-job.org (seven endpoints) |
 | **Hardware** | ZKTeco fingerprint biometric device |
 
 ---
@@ -57,7 +57,7 @@ Ruby on Rails Application (Railway)
    │      ▲
    │      └── webhook: delivery receipts + inbound replies
    │
-   ├── Scheduled Jobs (cron-job.org — 6 endpoints)
+   ├── Scheduled Jobs (cron-job.org — 7 endpoints)
    │
    └── REST API: POST /api/biometric_attendances
                     ▲
@@ -140,10 +140,11 @@ Webhook → trn_whatsapp_logs updated: QUEUED → DELIVERED → READ
 
 Full delivery tracking via webhook — messages are tracked through their complete lifecycle.
 
-**Six scheduled endpoints**, all token-gated (`?token=…` against `CRON_SECRET`):
+**Seven scheduled endpoints**, all token-gated (`?token=…` against `CRON_SECRET`):
 
 | Endpoint | Schedule (IST) | What it does |
 |---|---|---|
+| `/cron/send_staff_morning` | daily 06:15 | Desk list: memberships finishing today / finished yesterday |
 | `/cron/send_expiry_whatsapp` | daily 10:00 | "expiring in 3 days" + "expired" reminders |
 | `/cron/send_owner_daily_report` | daily 22:30 | Owner's day summary + PDF |
 | `/cron/send_owner_monthly_report` | 1st of month | Owner's month summary + PDF |
@@ -176,9 +177,21 @@ Opening hours live in `Alerts::GymClock` and are the only gate on whether an ale
 | | Morning | Evening |
 |---|---|---|
 | Mon–Sat | 06:30–11:30 IST | 17:00–21:30 IST |
-| **Sunday** | 06:30–11:30 IST | **closed** |
+| **Sunday** | **07:30**–11:30 IST | **closed** |
 
 Everything is evaluated in IST regardless of the caller's zone, so a UTC timestamp gives the same answer as its IST equivalent — including which day of the week it is.
+
+### Staff Morning List
+
+Before the gym opens, whoever is on the desk gets a short WhatsApp naming the members whose membership **finishes today** or **finished yesterday**, with the phone number and the amount they last paid — so a renewal can be asked for in person, which converts far better than a reminder the member scrolls past.
+
+It is sent **only on days there is somebody to name** (roughly 11 days in 28). An unconditional daily message would be empty two days a week and would train staff to ignore the thread — which matters because the biometric outage alert arrives on that same thread. Each member is named at most twice in their whole lifecycle: on their last day, and the morning after.
+
+### In-App Notifications
+
+The bell in the header shows live **conditions**, not a log of past events — so an item disappears by itself when the problem is fixed, with nothing to mark as read and no notifications table to prune.
+
+Act-now items drive the red badge: biometric offline, unread member replies, WhatsApp messages that failed to send, memberships finishing today. Standing lists — outstanding dues, 14-day absentees, members with no fingerprint — are shown but deliberately **not** counted, so the badge never sits permanently at a number nobody reads.
 
 ### Member Removal (Soft Delete)
 

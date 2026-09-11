@@ -40,3 +40,9 @@
 # controls are still in their permissive mode — it names which protections are
 # not yet enforcing. Publish it, or delete this line, once the switches are on.
 /SECURITY_FIXES.md
+
+# Database dumps: member phone numbers, fingerprint templates, password hashes.
+# Never commit these. See db/README-backups.md.
+/spine-backups/
+*.sql.gz
+spine-railway-*.sql

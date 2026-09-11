@@ -5,14 +5,16 @@ module Alerts
     IST = 'Asia/Kolkata'.freeze
 
     # The hours the biometric is expected to be running, taken from watching
-    # when it actually reports in. Sunday is mornings only: the gym does not
-    # open in the evening, so an alert then would wake staff for a machine
-    # nobody is standing next to.
-    MORNING = [6 * 60 + 30, 11 * 60 + 30].freeze   # 6:30 – 11:30
-    EVENING = [17 * 60,     21 * 60 + 30].freeze   # 5:00 – 9:30
+    # when it actually reports in. Sunday is different twice over: it opens an
+    # hour later, and it does not open in the evening at all — so an alert
+    # outside those hours would wake staff for a machine nobody is standing
+    # next to.
+    MORNING         = [6 * 60 + 30, 11 * 60 + 30].freeze   # 6:30 – 11:30
+    EVENING         = [17 * 60,     21 * 60 + 30].freeze   # 5:00 – 9:30
+    SUNDAY_MORNING  = [7 * 60 + 30, 11 * 60 + 30].freeze   # 7:30 – 11:30
 
     WEEKDAY_WINDOWS = [MORNING, EVENING].freeze
-    SUNDAY_WINDOWS  = [MORNING].freeze
+    SUNDAY_WINDOWS  = [SUNDAY_MORNING].freeze
 
     def self.now
       Time.current.in_time_zone(IST)
@@ -36,7 +38,7 @@ module Alerts
     end
 
     def self.window_text(at = now)
-      return '6:30 AM to 11:30 AM' if sunday?(at)
+      return '7:30 AM to 11:30 AM' if sunday?(at)
 
       '6:30 AM to 11:30 AM and 5:00 PM to 9:30 PM'
     end
