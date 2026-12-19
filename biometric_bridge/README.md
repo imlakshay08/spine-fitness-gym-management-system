@@ -47,6 +47,33 @@ soft-enforce mode.
 
 Every request to Rails now sends `Authorization: Bearer <BIOMETRIC_API_TOKEN>`.
 
-Rails accepts unauthenticated requests until `BIOMETRIC_AUTH_ENFORCE=true` is
-set there, so the order is: update this laptop first, confirm a real fingerprint
-punch is recorded, *then* turn on enforcement. See `../SECURITY_FIXES.md`.
+Rails enforces it: `BIOMETRIC_AUTH_ENFORCE=true` has been on since
+2026-12-19, so a laptop without the right token is refused (401).
+
+## How it runs on the gym laptop
+
+The live copy is `C:\Users\Admin\Desktop\biometric_bridge_v2`. Nobody should
+need to touch it; it is meant to recover on its own.
+
+| Piece | What it does |
+|---|---|
+| `start_bridge.vbs` (Startup folder) | starts `bridge.py` and `enroll_api.py` hidden when someone logs in |
+| `SpineBridge_Watchdog` scheduled task | runs `watchdog.ps1` one minute after power-on **before anyone logs in** (S4U logon, no stored password) and every 2 minutes after |
+| `watchdog.ps1` | starts `bridge.py` / `enroll_api.py` **only if missing**. Never stops a running one (a kill mid-sync could leave the device locked) and never talks to the device. A program that keeps dying is retried after 2, 5, 10, then 15 minutes. Log: `logs\watchdog.log` |
+| one-copy guard | `bridge.py` holds `127.0.0.1:5059` while it runs, so a second copy exits at once; `enroll_api.py` can't take port 5000 twice |
+| `logs\bridge.log`, `logs\enroll_api.log` | rotating logs (5 MB × 5) |
+
+`bridge.py` exits when it loses the device connection; the watchdog is what
+brings it back. After a restart it replays today's punches, so live entries
+lag for a couple of minutes.
+
+Windows settings on that laptop (set 2026-12-19): sleep / hibernate never,
+lid close does nothing, unattended-sleep timeout off, Windows Update active
+hours 05:00–23:00 (it only restarts outside gym hours), Wi-Fi adapter not
+allowed to power off. The gym Wi-Fi profile is for all users and connects at
+the login screen.
+
+Known and accepted: the once-a-minute sync and a finger enrolment don't
+coordinate, so an enrolment that overlaps a sync may need to be retried.
+
+Remote access for maintenance: SSH (key only, LAN only) — `ssh Admin@<laptop LAN address>`.

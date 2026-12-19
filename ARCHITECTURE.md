@@ -58,7 +58,7 @@ This document is the on-ramp for anyone touching the codebase for the first time
        ┌──────┴────────────────────────┐
        │  Python bridge (gym laptop)    │
        │  bridge.py + enroll_api.py     │
-       │  sync_access.py (nightly)      │
+       │  sync_access.py (every minute) │
        └──────┬─────────────────────────┘
               │ pyzk over LAN
               ▼
@@ -90,6 +90,7 @@ This document is the on-ramp for anyone touching the codebase for the first time
   | `/cron/sync_subscription_status` | **not scheduled — see §5** |
 
   cron-job.org schedules are entered in **UTC**. The report and alert endpoints run their job with `perform_now` and return the outcome in the response body, so the cron service's execution log records whether the message was actually sent — an earlier version used `perform_later` and failed silently for a week.
+- **Gym laptop (bridge host):** Windows laptop on the gym LAN, reachable for maintenance only by SSH from the same LAN (key only). The `SpineBridge_Watchdog` scheduled task (S4U — runs before login, no stored password) starts `bridge.py` / `enroll_api.py` at power-on and every 2 minutes if they are missing; it never stops them and never touches the device. Windows Update may only restart it 23:00–05:00. Details in [biometric_bridge/README.md](biometric_bridge/README.md).
 - **Background jobs:** ActiveJob queue adapter is `:async`, so `perform_later` runs in-process on the Puma worker. There is **no Sidekiq/Redis** — see [config/application.rb:16](config/application.rb#L16).
 
 ### 1.3 External Integrations & APIs
@@ -97,13 +98,14 @@ This document is the on-ramp for anyone touching the codebase for the first time
 | Integration | Direction | Where |
 |---|---|---|
 | **Meta WhatsApp Cloud API** | Outbound (Rails → Meta) | [app/services/meta/send_whatsapp.rb](app/services/meta/send_whatsapp.rb) |
-| **Meta webhooks** | Inbound (Meta → Rails) | [app/controllers/webhooks/meta_controller.rb](app/controllers/webhooks/meta_controller.rb) — receives `DELIVERED`/`READ`/`FAILED` status updates |
+| **Meta webhooks** | Inbound (Meta → Rails) | [app/controllers/webhooks/meta_controller.rb](app/controllers/webhooks/meta_controller.rb) — status updates (`DELIVERED`/`READ`/`FAILED`) and inbound messages (inbox, auto-reply, forward). Signature-checked with `WHATSAPP_APP_SECRET` (on since 2026-12-19; unsigned posts get 403) |
+| **Attachment links** | Inbound (staff phones → Rails) | `/m/<id>.<hmac>` — [shared_media_controller.rb](app/controllers/shared_media_controller.rb), public but HMAC-signed, 30-day expiry |
 | **Interakt API** (legacy) | Outbound | [app/services/interakt/send_whatsapp.rb](app/services/interakt/send_whatsapp.rb) — kept for reference, no longer used |
 | **Interakt webhooks** (legacy) | Inbound | [app/controllers/webhooks/interakt_controller.rb](app/controllers/webhooks/interakt_controller.rb) |
 | **CallMeBot** (legacy) | Outbound | [app/services/whatsapp_service.rb](app/services/whatsapp_service.rb) — early prototype, unused |
 | **cron-job.org** | Inbound | Six scheduled endpoints — see the table in §1.2 |
-| **Python bridge (LAN)** | Inbound | `/api/biometric_attendances`, `/api/biometric_mappings`, `/api/access_status` |
-| **ZKTeco ADMS protocol** | Inbound | `/iclock/cdata`, `/iclock/getrequest` — alternative ingestion path if the device is configured to push directly. See [app/controllers/api/adms_controller.rb](app/controllers/api/adms_controller.rb). |
+| **Python bridge (LAN)** | Inbound | `/api/biometric_attendances`, `/api/biometric_mappings`, `/api/access_status`, `/api/sync_needed`, `/api/bridge_heartbeat`, `/api/bridge_events` — all require the bearer token (`BIOMETRIC_AUTH_ENFORCE=true`) |
+| **ZKTeco ADMS protocol** | Inbound | `/iclock/cdata`, `/iclock/getrequest` — alternative ingestion path if the device is configured to push directly (the gym's device does not; the bridge is used). Only serials in `DEVICE_SERIALS` are accepted (set 2026-12-19; others get 401). See [app/controllers/api/adms_controller.rb](app/controllers/api/adms_controller.rb). |
 | ~~**Bunny.net storage**~~ (removed) | — | Was referenced by dead upload helpers with a hard-coded key. Deleted 2026-08-30; the gym product stores no photos. |
 
 ### 1.4 Environment Variables
@@ -117,6 +119,9 @@ Required for production:
 Messaging (all have working defaults in code, so the app runs without them):
 - `OWNER_WHATSAPP_NUMBERS` — comma list of `number:Name` pairs for the owner report
 - `STAFF_ALERT_IDS` — `mst_staff_lists` ids that receive staff alerts (default `4,2`)
+- `WHATSAPP_FORWARD_NUMBERS` — comma list of 10-digit numbers that receive forwarded customer messages (default `7011409063,9871946454`; the first is the gym phone named in the auto-reply)
+- `WHATSAPP_AUTO_REPLY`, `WHATSAPP_FORWARD` — set to `off` to stop the auto-reply / the forward
+- `PUBLIC_APP_URL` — base of attachment links in forwards (default `https://spine-fitness.com`)
 - `STAFF_ALERT_EXTRA` — comma list of `number:Name:role` for people not in the staff table. `role` is `staff` or `owner` and picks which set of recovery instructions the biometric alert carries; a number may appear once per role, so one person can receive both wordings.
 
 Security switches — every one defaults to the permissive setting, so unsetting it is the rollback (see SECURITY_FIXES.md):
@@ -124,7 +129,9 @@ Security switches — every one defaults to the permissive setting, so unsetting
 - `CSRF_ENFORCE`
 - `WHATSAPP_APP_SECRET` (enables Meta webhook signature checking)
 - `FORCE_SSL`, `SECURE_COOKIES`, `CSP_ENFORCE`
-- `DEVICE_SERIAL`, `DEVICE_SERIALS`
+- `DEVICE_SERIAL` (the one device's serial, used as a default) and `DEVICE_SERIALS` (comma list of serials allowed to push to `/iclock/*`)
+
+**Production state (2026-12-19):** `BIOMETRIC_API_TOKEN` + `BIOMETRIC_AUTH_ENFORCE=true`, `WHATSAPP_APP_SECRET` and `DEVICE_SERIALS` are all set, and each was verified from outside (no token → 401, unsigned webhook → 403, unknown serial → 401).
 
 Legacy / optional:
 - `INTERAKT_API_KEY`, `INTERAKT_WEBHOOK_ENABLED` (legacy, not required at runtime)
@@ -211,6 +218,7 @@ This codebase is built as **multi-tenant by company code**, even though the prod
 | `trn_issue_amounts` | Cash/UPI issued **to staff** (treated like petty cash advance). | `ia_staff_id`, `ia_date`, `ia_amount`, `ia_type` |
 | `trn_stock_inventories` | Stock in/out ledger. | `si_stock_id`, `si_trans_type` (`IN`/`OUT`), `si_quantity` |
 | `trn_whatsapp_inbox` | Inbound WhatsApp messages, staff replies, media and emoji reactions — the data behind the `/whatsapp_inbox` conversation view. | `wi_direction` (`IN`/`OUT`), `wi_from`, `wi_body`, `wi_wamid`, `wi_reaction_to`, `wi_media_id`, `wi_media_mime`, `wi_reply_text`, `wi_seen_at`, `wi_removed_at` |
+| `trn_bridge_events` | Plain-language events from the bridge (finger switched off/on, machine busy, enrolment, bridge started …) behind `/entry_logs`. Created by hand-run SQL `db/manual/20261219190000_bridge_events.sql`. | `be_kind`, `be_occurred_at`, `be_member_id`, `be_member_name`, `be_device_user_id`, `be_details` (JSON) |
 | `trn_bridge_heartbeats` | Last-seen ping from the Python bridge on the gym laptop. One row per device; drives the dashboard status pill and the outage watchdog. | `bh_compcode`, `bh_device_sn`, `bh_last_seen`, `bh_bridge_version` |
 | `trn_renewal_requests` | **Unused.** Columns are shaped for an online renewal + payment-gateway flow (`rr_provider_order_id`, `rr_provider_payment_id`) that was never wired up — no model, no controller, no route references it. | — |
 | `biometric_id_allocations` | Reserves device user ids so two enrollments cannot claim the same slot. | |
@@ -599,8 +607,9 @@ Modules roughly map 1-to-1 with controllers and sidebar items.
 
 1. **Enrollment:** Staff clicks "Enroll Fingerprint" on the member profile. The browser calls `localhost:5000/enroll` (Flask running on the gym laptop). Flask creates a device user via `pyzk`, the device prompts for finger scan, then Flask POSTs to `/api/biometric_mappings` to create the mapping, and `/api/biometric_mappings/save_template` to back up the template as JSON in `mbm_finger_template`.
 2. **Punch:** [bridge.py](biometric_bridge/bridge.py) polls every 20s, dedupes locally (in-memory + `last_sent_keys.txt`), then POSTs each new punch to `/api/biometric_attendances`. Rails looks up the mapping → member → latest subscription, decides `ALLOWED` vs `DENIED`, and records `trn_member_attendances`. A second dedup layer (one punch per member per day) lives in [biometric_attendances_controller.rb:79](app/controllers/api/biometric_attendances_controller.rb#L79).
-3. **Gate enforcement:** A nightly `sync_access.py` (referenced but not in this repo's source tree) calls `GET /api/access_status?compcode=SF&device_sn=...`. Rails returns each mapped user with `access: ALLOW|DENY` and (for restores) the saved template. The Python side deletes templates for `DENY` users on the device → device flashes red ✗ → door relay does not fire. When a member renews, the saved template is restored from the DB.
-4. **ADMS alternative:** If the device is configured to push directly to `/iclock/cdata` (ZK's ADMS protocol), [adms_controller.rb](app/controllers/api/adms_controller.rb) parses the tab-delimited payload and does the same mapping/subscription/attendance logic. This path runs in parallel; deduplication in `process_attendance` prevents double records.
+3. **Gate enforcement:** [sync_access.py](biometric_bridge/sync_access.py) runs every minute inside `bridge.py` (and at once when `/api/sync_needed` reports a renewal). It calls `GET /api/access_status?compcode=SF&device_sn=...`. Rails returns each mapped user with `access: ALLOW|DENY` and (for restores) the saved template. The Python side deletes templates for `DENY` users on the device → device flashes red ✗ → door relay does not fire. When a member renews, the saved template is restored from the DB.
+4. **Entry Logs:** the bridge posts plain events (`bridge_started`, `member_blocked`, `member_restored`, `machine_busy`, `enroll_started`, `device_connection_lost` …) to `/api/bridge_events`, queueing them on the laptop while offline. [EntryLogs::Sentence](app/services/entry_logs/sentence.rb) turns them and the day's attendance into sentences for `/entry_logs`.
+5. **ADMS alternative:** If the device is configured to push directly to `/iclock/cdata` (ZK's ADMS protocol), [adms_controller.rb](app/controllers/api/adms_controller.rb) parses the tab-delimited payload and does the same mapping/subscription/attendance logic. This path runs in parallel; deduplication in `process_attendance` prevents double records.
 
 ### WhatsApp flow in detail
 
@@ -628,6 +637,22 @@ cron-job.org  ─── GET /cron/send_expiry_whatsapp?token=... ──►  Cron
 ```
 
 Deduplication: the job skips any sub for which a `(template_name, wl_status IN [DELIVERED, READ])` row already exists, so re-running the cron the same day is safe.
+
+**Inbound messages** (customer → automated number):
+
+```
+POST /webhooks/meta (signed) ──► TrnWhatsappInbox row (profile name kept for non-members)
+                                      │
+                                      ▼  WhatsappInboundJob.schedule  (skipped for reactions
+                                      │                                and for forward numbers)
+              ┌───────────────────────┴────────────────────────┐
+              ▼ now                                            ▼ +30 s
+  auto_reply: free-form text, once / 12 h / number   forward: newest message of the burst only;
+  → OUT inbox row, wi_replied_by NULL ("Automated")    template gym_message_forward(sender, phone, text)
+                                                       to each WHATSAPP_FORWARD_NUMBERS entry;
+                                                       media → /m/<id>.<hmac> link in the text;
+                                                       trn_whatsapp_logs row wl_subscription_id='FWD'
+```
 
 ---
 
@@ -814,11 +839,13 @@ here so the pattern is not reintroduced.
 8. ~~**Hard-coded Bunny.net access key.**~~ Resolved 2026-08-30: the Bunny methods had no callers and were deleted along with the key. See SECURITY_FIXES.md.
 9. ~~**Hard-coded device serial**~~ in `MemberListController#save_manual_mapping` and `Api::AdmsController#process_attendance`. Resolved 2026-08-30: it now comes from `ENV['DEVICE_SERIAL']`, falling back to the serial the bridge last reported (`ApplicationController#primary_device_sn`).
 10. **`CRON_SECRET` is still a guessable word.** Every scheduled endpoint is protected by it alone. Rotating it means editing six URLs in cron-job.org and one Railway variable.
-11. **Bridge authentication is still in soft mode.** `BIOMETRIC_API_TOKEN` is set, but the gym laptop does not send it, so `BIOMETRIC_AUTH_ENFORCE` cannot be turned on without stopping attendance. Requires an in-person visit — see SECURITY_FIXES.md step 5.
+11. ~~**Bridge authentication is still in soft mode.**~~ Resolved 2026-12-19: the gym laptop sends the token and `BIOMETRIC_AUTH_ENFORCE=true` is on. The Meta webhook signature check and the ADMS serial allow-list were switched on the same day.
 12. **`ms_status` is unreliable and has one consumer.** 270 rows read `ACTIVE` while already past `ms_end_date`. Nothing that matters trusts it: gate access, list filters and reports all compute from `ms_end_date`. Only the "expired" reminder reads it, and it does so deliberately — see §5.
+13a. **Enrolment vs. the minute sync.** `enroll_api.py` and `sync_access.py` both use the device without coordinating, so an enrolment that overlaps a sync may fail and need a retry. Accepted for now; the fix is a flag file the sync checks.
+13b. **Auto-reply/forward runs on `:async`.** A deploy in the 30 s before a forward fires drops that forward (the message is still in the inbox).
 13. **`escape_data_string` in `application_controller.rb`** contains `if type == 'DT' || 'NB'`, which is always true. Dead code with no callers, but it produces a Ruby warning on every boot.
 
 ---
 
-*Last updated: 2026-09-02 — verified against the live schema, the Railway
-deployment, and the running cron schedule.*
+*Last updated: 2026-12-19 — WhatsApp auto-reply/forward, attachment links,
+Entry Logs, bridge watchdog and the security switches verified live.*

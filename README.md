@@ -98,13 +98,13 @@ The most technically complex feature. The ZKTeco fingerprint device sits on the 
 **Solution:** A Python bridge script running on the gym's Windows laptop:
 
 1. Connects to the ZK device over local LAN via `pyzk` SDK
-2. Polls attendance logs every 20 seconds
+2. Polls attendance logs every few seconds (`POLL_INTERVAL_SECONDS`)
 3. Deduplicates locally using an in-memory set
 4. Forwards each new punch to the Rails API via HTTP POST
 
 **Gate Control via Template Management:**
 
-Expired members are blocked at the physical door — not just logged. When a subscription expires, the member's fingerprint template is deleted from the device. No template = device shows red ✗ = door relay does not fire. When a member renews, their saved template is restored from the database automatically at the next midnight sync.
+Expired members are blocked at the physical door — not just logged. When a subscription expires, the member's fingerprint template is deleted from the device. No template = device shows red ✗ = door relay does not fire. The access sync runs **every minute** inside `bridge.py`, and immediately when a renewal is detected (`/api/sync_needed`, polled every 5 s), so a renewed member's finger works again within seconds. The device is only locked for the moment the user list is read (typically under half a second); if a sync ever takes 2 s or more it is reported on Entry Logs.
 
 **Two-layer deduplication:**
 
@@ -158,7 +158,22 @@ The report and alert endpoints run **synchronously** and return their outcome in
 
 ### Two-Way WhatsApp Inbox
 
-A full conversation view at `/whatsapp_inbox` — inbound member messages, staff replies, and automated sends merged into one timeline in IST order, polled every 5 seconds. Handles images, video, audio, documents, stickers and emoji reactions, with Meta's 24-hour customer service window enforced before a free-form reply is allowed.
+A full conversation view at `/whatsapp_inbox`, styled like WhatsApp Web — inbound member messages, staff replies, and automated sends merged into one timeline in IST order, polled every 5 seconds. Handles images, video, audio, documents, stickers and emoji reactions, with Meta's 24-hour customer service window enforced before a free-form reply is allowed. Foreign numbers (+44, +1 …) keep their own country code; only bare 10-digit numbers are treated as Indian (`Meta::SendWhatsapp.wa_number`).
+
+### Auto-Reply & Forward to the Gym Phone
+
+Staff don't watch the web inbox, so the automated number answers for them (`WhatsappInboundJob`):
+
+1. **Auto-reply** — anyone who writes (members, enquiries, unknown numbers) gets a free-form reply, at most once per 12 hours per number, telling them the chat is automated and to WhatsApp the gym on 70114 09063 (with a `wa.me` link). Shown in the inbox as *Automated*.
+2. **Forward** — 30 seconds later (so a burst of messages becomes one forward) the message is sent to every number in `WHATSAPP_FORWARD_NUMBERS` (default: the gym phone and the owner) using the approved utility template `gym_message_forward` (sender, phone, text). Logged in WhatsApp Logs as `FWD` rows.
+3. **Attachments** — the template is text-only and the staff phones have no open 24 h window, so each photo/video/GIF/sticker/voice note/document gets a private **tap-to-open link** (`/m/<id>.<HMAC>`, `SharedMediaController`): no login, unguessable, 30-day expiry, `noindex`, with *Download* and *Reply on WhatsApp* buttons.
+4. Messages **from** a forward number are skipped entirely (no reply, no forward) so the system can never loop. Test with a third phone.
+
+Switches: `WHATSAPP_AUTO_REPLY=off`, `WHATSAPP_FORWARD=off`.
+
+### Entry Logs
+
+`/entry_logs` (last item in the sidebar) shows the gym door's day in plain words a child could read: who came in, whose finger was switched off (membership ended) or on (renewed), when the machine was briefly busy, and whether the gym laptop is checking in. The bridge posts these as events to `/api/bridge_events` (queued on the laptop when offline). Tabs: *Everything / To look at / Who came*, name search, auto-refresh every minute for today.
 
 ### Subscription Receipts
 
@@ -237,6 +252,7 @@ trn_payments
 trn_whatsapp_logs               ← outbound message lifecycle
 trn_whatsapp_inbox              ← inbound messages, replies, media, reactions
 trn_bridge_heartbeats           ← last-seen ping from the gym laptop
+trn_bridge_events               ← what the bridge did, shown on Entry Logs
 trn_audit_trials
 ```
 
@@ -254,15 +270,20 @@ trn_user_rights
 ```
 biometric_bridge/
 ├── bridge.py             # Main attendance polling loop + heartbeat POST
-├── sync_access.py        # Nightly gate access sync (delete/restore templates)
+├── sync_access.py        # Gate access sync every minute + on renewal (block/restore fingers)
 ├── enroll_api.py         # Flask API for web-triggered fingerprint enrollment
 ├── config.py             # Device IP, Rails URL, company code
 ├── config.example.py     # Template — copy to config_local.py on the gym laptop
 ├── requirements.txt      # pyzk, requests, flask, flask-cors
-└── start_bridge.vbs      # Silent auto-start on Windows boot (no terminal window)
+├── event_log.py          # Sends plain-language events to /api/bridge_events (Entry Logs)
+├── bridge_log.py         # Rotating log files in logs/ (windows are hidden)
+├── watchdog.ps1          # Starts bridge/enrol if missing (scheduled task, see below)
+└── start_bridge.vbs      # Silent auto-start at login (no terminal window)
 ```
 
-The bridge authenticates to `/api/*` with a bearer token (`BIOMETRIC_API_TOKEN`). Rails currently runs this in **soft mode** — unauthenticated calls are allowed and logged — until the gym laptop is updated in person. See `SECURITY_FIXES.md` step 5.
+The bridge authenticates to `/api/*` with a bearer token (`BIOMETRIC_API_TOKEN`), and Rails **enforces** it (`BIOMETRIC_AUTH_ENFORCE=true` since 2026-12-19).
+
+**Self-healing on the gym laptop:** the `SpineBridge_Watchdog` scheduled task runs `watchdog.ps1` at power-on (before anyone logs in) and every 2 minutes, starting `bridge.py` / `enroll_api.py` only when they are missing — it never stops a running one and never touches the device. `bridge.py` refuses to run twice. See [biometric_bridge/README.md](biometric_bridge/README.md).
 
 ---
 
