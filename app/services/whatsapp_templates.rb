@@ -144,13 +144,13 @@ module WhatsappTemplates
       # body approved in WhatsApp Manager word for word, with {{1}}..{{3}}.
       body: ->(sender, phone, text) do
         <<~MSG.strip
-          New message on the Spine Fitness automated WhatsApp number.
+          Account alert: your Spine Fitness business WhatsApp number received a new customer message.
 
           From: #{sender}
           Phone: #{phone}
           Message: #{text}
 
-          They have been asked to WhatsApp this number for a reply. Tap the phone number above to chat with them.
+          This automated number is not monitored, so the customer was asked to contact you on this number.
         MSG
       end
     }
