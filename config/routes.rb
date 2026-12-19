@@ -12,6 +12,7 @@ namespace :api do
   get 'device_audit', to: 'member_mappings#device_audit'
   get 'max_ids', to: 'member_mappings#max_ids'
   post 'bridge_heartbeat', to: 'bridge_heartbeats#create'
+  post 'bridge_events',    to: 'bridge_events#create'
   get 'sync_needed', to: 'member_mappings#sync_needed'
   resources :biometric_mappings, only: [:create]
 end
@@ -203,6 +204,7 @@ Rails.application.routes.draw do
 end
 
 Rails.application.routes.draw do
+  get   'entry_logs'            => 'entry_logs#index'
   get   'whatsapp_logs/refresh' => 'whatsapp_logs#refresh'
   get   'whatsapp_logs/index'   => 'whatsapp_logs#index'
   post  'whatsapp_logs/index'   => 'whatsapp_logs#index'
