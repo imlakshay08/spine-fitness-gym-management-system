@@ -133,7 +133,7 @@ class WhatsappInboundJob < ApplicationJob
 
     burst = collect_burst(scope, message)
     sender = sender_name(message)
-    phone  = "+91 #{self.class.pretty(number)}"
+    phone  = ApplicationController.helpers.wa_pretty_number(number)
     text   = burst.map { |m| describe(m) }.join(' | ')
     text   = "#{text.first(MAX_TEXT - 1)}…" if text.length > MAX_TEXT
 

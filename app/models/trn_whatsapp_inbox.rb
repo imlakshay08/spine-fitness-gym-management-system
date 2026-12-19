@@ -29,11 +29,11 @@ class TrnWhatsappInbox < ApplicationRecord
   end
 
   # "+91 98719 46454", "9871946454", "919871946454" all resolve to the same
-  # thread key so a member never shows up twice in the sidebar.
+  # thread key so a member never shows up twice in the sidebar. A foreign
+  # number ("+44 77234 42971" -> "447723442971") keeps its own country code;
+  # forcing it to "91 + last 10 digits" made those chats impossible to open.
   def self.normalize_number(raw)
-    digits = raw.to_s.gsub(/\D/, '')
-    return nil if digits.length < 10
-    "91#{digits.last(10)}"
+    Meta::SendWhatsapp.wa_number(raw)
   end
 
   def member

@@ -2,13 +2,25 @@ module Meta
   class SendWhatsapp
     API_URL = "https://graph.facebook.com/v19.0"
 
+    # The number in the form WhatsApp wants: country code + number, digits
+    # only. A bare 10-digit number is Indian (how members are stored); anything
+    # longer already carries its country code — a UK or US sender writing to
+    # the automated number must be answered at their own number, never at
+    # "+91 + last 10 digits", which is a stranger. nil when it can't be a number.
+    def self.wa_number(phone)
+      digits = phone.to_s.gsub(/\D/, "").sub(/\A0+/, "")
+      return "91#{digits}" if digits.length == 10
+      return digits if digits.length.between?(11, 15)
+      nil
+    end
+
     # `document:` attaches a PDF to the template's header component, e.g.
     #   { id: "<media id from upload_media>", filename: "Receipt-PAY001.pdf" }
     # The template must have been approved WITH a document header for this to
     # be accepted — a text-only template rejects the header component.
     def self.send_template(phone:, template:, body_values:, document: nil)
-      phone = phone.to_s.gsub(/\D/, "").last(10)
-      return { http_code: 0, body: {}, raw: "Invalid phone" } unless phone.length == 10
+      to = wa_number(phone)
+      return { http_code: 0, body: {}, raw: "Invalid phone" } if to.nil?
 
       uri = URI("#{API_URL}/#{ENV['WHATSAPP_PHONE_ID']}/messages")
 
@@ -29,7 +41,7 @@ module Meta
 
       payload = {
         messaging_product: "whatsapp",
-        to: "91#{phone}",
+        to: to,
         type: "template",
         template: {
           name: template,
@@ -118,14 +130,14 @@ module Meta
     end
 
     def self.send_text(phone:, message:)
-      phone = phone.to_s.gsub(/\D/, "").last(10)
-      return { http_code: 0, body: {}, raw: "Invalid phone" } unless phone.length == 10
+      to = wa_number(phone)
+      return { http_code: 0, body: {}, raw: "Invalid phone" } if to.nil?
 
       uri = URI("#{API_URL}/#{ENV['WHATSAPP_PHONE_ID']}/messages")
 
       payload = {
         messaging_product: "whatsapp",
-        to: "91#{phone}",
+        to: to,
         type: "text",
         text: { body: message }
       }
