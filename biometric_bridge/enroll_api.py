@@ -1,4 +1,7 @@
 # enroll_api.py
+import bridge_log
+bridge_log.setup("enroll_api")   # keep prints/errors in logs/enroll_api.log
+
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from zk import ZK

@@ -1,4 +1,7 @@
 # bridge.py
+import bridge_log
+bridge_log.setup("bridge")   # keep prints/errors in logs/bridge.log (window is hidden)
+
 from zk import ZK
 import requests
 import time

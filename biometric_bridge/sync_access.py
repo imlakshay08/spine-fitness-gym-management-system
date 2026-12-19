@@ -3,6 +3,7 @@ from zk import ZK
 from zk.user import User
 from zk.finger import Finger
 import requests
+import time
 from config import *
 
 def get_device_audit():
@@ -95,6 +96,7 @@ def sync_device_access(dry_run=False):
     try:
         conn = zk.connect()
         conn.disable_device()
+        locked_at = time.monotonic()   # device ignores finger scans until enable_device()
 
         device_users = conn.get_users()
         templates = conn.get_templates()
@@ -170,8 +172,9 @@ def sync_device_access(dry_run=False):
                       f"(device_user_id={device_user_id}) — needs re-enrollment")
 
         conn.enable_device()
-        print(f"\nSync complete. Allowed={allowed_count}, Blocked={blocked_count}, "
-              f"Skipped={skipped_count}, Orphans (unmapped, untouched)={orphan_count}")
+        print(f"Sync complete. Allowed={allowed_count}, Blocked={blocked_count}, "
+              f"Skipped={skipped_count}, Orphans (unmapped, untouched)={orphan_count}, "
+              f"device locked for {time.monotonic() - locked_at:.1f}s")
 
     except Exception as e:
         print(f"Sync error: {e}")
