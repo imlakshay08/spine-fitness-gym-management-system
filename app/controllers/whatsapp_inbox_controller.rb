@@ -208,6 +208,7 @@ class WhatsappInboxController < ApplicationController
     when 'audio', 'voice' then '🎤 Voice message'
     when 'document'       then '📄 Document'
     when 'location'       then '📍 Location'
+    when 'unsupported'    then '🚫 Message not shown'
     else '📎 Attachment'
     end
   end

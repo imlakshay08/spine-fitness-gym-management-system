@@ -71,6 +71,12 @@ module WhatsappInboxHelper
     end
   end
 
+  # "919899664892" -> "+91 98996 64892"
+  def wa_pretty_number(number)
+    d = number.to_s.gsub(/\D/, '')
+    d.length >= 12 ? "+#{d[0..1]} #{d[2..6]} #{d[7..]}" : "+#{d}"
+  end
+
   def wa_avatar_tone(name)
     # Stable colour per contact so faces in the list stay recognisable.
     %w[a b c d e f][name.to_s.sum % 6]

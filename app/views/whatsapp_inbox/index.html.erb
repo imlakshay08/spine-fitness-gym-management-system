@@ -27,10 +27,19 @@
           <aside class="wai-pane wai-pane-list">
             <div class="wai-pane-head">
               <div class="wai-pane-title">
-                <i class="fa-brands fa-whatsapp"></i> Conversations
+                <i class="fa-brands fa-whatsapp"></i> Chats
               </div>
               <span class="wai-live" id="waLive" title="Live — new messages arrive on their own">
                 <span class="wai-live-dot"></span> Live
+              </span>
+            </div>
+
+            <div class="wai-auto-note">
+              <i class="fa-solid fa-robot"></i>
+              <span>
+                <b>Auto-reply is on.</b> Everyone who messages this number is told to
+                WhatsApp the gym on <b><%= WhatsappInboundJob.pretty(WhatsappInboundJob.forward_number) %></b>,
+                and their message is forwarded there.
               </span>
             </div>
 
@@ -67,7 +76,7 @@
               <div class="wai-chat-who">
                 <div class="wai-chat-name" id="waChatName"><%= @active_chat ? @active_chat[:name] : 'No conversation selected' %></div>
                 <div class="wai-chat-phone" id="waChatPhone">
-                  <%= @active_chat ? "+#{@active_chat[:number]}" : 'Pick a chat on the left' %>
+                  <%= @active_chat ? wa_pretty_number(@active_chat[:number]) : 'Pick a chat on the left' %>
                 </div>
               </div>
 
@@ -96,9 +105,9 @@
               </button>
 
               <div class="wai-empty" id="waEmpty">
-                <i class="fa-regular fa-comment-dots"></i>
-                <h4>Nothing selected</h4>
-                <p>Choose a conversation to read and reply to it.</p>
+                <i class="fa-brands fa-whatsapp"></i>
+                <h4>Spine Fitness WhatsApp</h4>
+                <p>Pick a chat on the left to read it. Messages that arrive here are answered automatically and forwarded to the gym phone.</p>
               </div>
             </div>
 

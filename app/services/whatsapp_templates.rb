@@ -134,6 +134,25 @@ module WhatsappTemplates
           The full list with names and numbers is attached.
         MSG
       end
+    },
+    "gym_message_forward" => {
+      label:       "Forwarded Message",
+      description: "Someone messaged the automated number; passed on to the gym phone",
+      icon:        "fa-solid fa-share",
+      tone:        "info",
+      # Sent by WhatsappInboundJob to WHATSAPP_FORWARD_NUMBER. Must match the
+      # body approved in WhatsApp Manager word for word, with {{1}}..{{3}}.
+      body: ->(sender, phone, text) do
+        <<~MSG.strip
+          New message on the Spine Fitness automated WhatsApp number.
+
+          From: #{sender}
+          Phone: #{phone}
+          Message: #{text}
+
+          They have been asked to WhatsApp this number for a reply. Tap the phone number above to chat with them.
+        MSG
+      end
     }
   }.freeze
 
@@ -147,7 +166,7 @@ module WhatsappTemplates
   # permanently — dropping it at the rename is exactly what made those alerts
   # appear on the WhatsApp Logs screen as "Deleted member" rows.
   INTERNAL = %w[gym_owner_report alert_for_staff staff_alert staff_weekly_list
-                staff_morning_list].freeze
+                staff_morning_list gym_message_forward].freeze
 
   def self.internal?(name)
     INTERNAL.include?(name.to_s)

@@ -15,6 +15,10 @@ module EntryLogs
 
     def self.for_attendance(att, member_name)
       name = display_name(member_name)
+      for_attendance_text(att, name).merge(name: name)
+    end
+
+    def self.for_attendance_text(att, name)
       at   = att.att_punch_time.in_time_zone(ZONE)
 
       case att.att_status.to_s.upcase
@@ -35,6 +39,10 @@ module EntryLogs
 
     def self.for_event(ev, member_name)
       name = display_name(member_name || ev.be_member_name)
+      for_event_text(ev, name).merge(name: (ev.be_member_id.present? || ev.be_member_name.present?) ? name : nil)
+    end
+
+    def self.for_event_text(ev, name)
       at   = ev.be_occurred_at.in_time_zone(ZONE)
       d    = ev.details
 
@@ -100,6 +108,31 @@ module EntryLogs
       else
         item(at, "ℹ️", :info, "The gym laptop said: #{ev.be_kind.to_s.tr('_', ' ')}.")
       end
+    end
+
+    # Icon (Font Awesome) and colour for each kind of line on the page.
+    LOOKS = {
+      "entry_good"             => %w[fa-door-open green],
+      "entry_warn"             => %w[fa-id-card amber],
+      "member_blocked"         => %w[fa-lock slate],
+      "member_restored"        => %w[fa-lock-open green],
+      "restore_failed"         => %w[fa-triangle-exclamation red],
+      "needs_reenrollment"     => %w[fa-fingerprint amber],
+      "block_postponed"        => %w[fa-hourglass-half slate],
+      "machine_busy"           => %w[fa-hourglass-half amber],
+      "sync_error"             => %w[fa-plug-circle-exclamation red],
+      "device_connection_lost" => %w[fa-plug-circle-xmark red],
+      "internet_back"          => %w[fa-wifi amber],
+      "bridge_started"         => %w[fa-power-off blue],
+      "enroll_started"         => %w[fa-fingerprint blue],
+      "enroll_failed"          => %w[fa-circle-xmark red],
+      "enroll_busy"            => %w[fa-pause amber],
+      "foreign_site_blocked"   => %w[fa-shield-halved blue]
+    }.freeze
+
+    def self.look(item)
+      key = item[:kind] == :entry ? "entry_#{item[:tone] == :good ? 'good' : 'warn'}" : item[:kind].to_s
+      LOOKS[key] || %w[fa-circle-info slate]
     end
 
     def self.display_name(name)

@@ -1,3 +1,14 @@
+<%
+  day_name = @date == @today ? "Today" : (@date == @today - 1 ? "Yesterday" : @date.strftime("%A"))
+  link_for = ->(opts) { entry_logs_path({ date: (@date == @today ? nil : @date.iso8601), show: (@show == "all" ? nil : @show) }.merge(opts).compact) }
+  status_icon = { good: "fa-circle-check", warn: "fa-clock", bad: "fa-triangle-exclamation" }[@status[:tone]]
+  bold_name = lambda do |text, name|
+    safe = ERB::Util.html_escape(text)
+    next safe if name.blank?
+    esc = ERB::Util.html_escape(name)
+    safe.to_str.gsub(esc, "<strong>#{esc}</strong>").html_safe
+  end
+%>
 <div class="page-wrapper">
 <%= render "layouts/header" %>
   <div class="page-container">
@@ -14,60 +25,99 @@
           </div>
         </div>
 
-        <%# ---------- Is the gym laptop alive? ---------- %>
-        <div class="el-status el-tone-<%= @status[:tone] %>">
-          <span class="el-status-icon"><%= { good: "✅", warn: "⚠️", bad: "❌" }[@status[:tone]] %></span>
-          <div>
-            <div class="el-status-text"><%= @status[:text] %></div>
-            <% if @status[:hint] %><div class="el-hint"><%= @status[:hint] %></div><% end %>
+        <%# ── Is everything working? ── %>
+        <div class="el-hero el-hero-<%= @status[:tone] %>">
+          <div class="el-hero-icon"><i class="fa-solid <%= status_icon %>"></i></div>
+          <div class="el-hero-body">
+            <div class="el-hero-title"><%= @status[:text] %></div>
+            <% if @status[:hint] %><div class="el-hero-hint"><%= @status[:hint] %></div><% end %>
           </div>
-        </div>
-
-        <%# ---------- Pick a day ---------- %>
-        <% keep = @only_problems ? { show: "problems" } : {} %>
-        <div class="el-daybar">
-          <a class="el-btn" href="<%= entry_logs_path(keep.merge(date: (@date - 1).iso8601)) %>">← Day before</a>
-          <div class="el-day">
-            <%= @date == @today ? "Today" : (@date == @today - 1 ? "Yesterday" : @date.strftime("%A")) %>,
-            <%= @date.strftime("%-d %B %Y") %>
-          </div>
-          <% if @date < @today %>
-            <a class="el-btn" href="<%= entry_logs_path(keep.merge(date: (@date + 1).iso8601)) %>">Next day →</a>
-            <a class="el-btn el-btn-accent" href="<%= entry_logs_path(keep) %>">Today</a>
+          <% if @date == @today %>
+            <div class="el-hero-live"><span class="el-dot"></span> Updates every minute</div>
           <% end %>
-          <form class="el-pick" action="<%= entry_logs_path %>" method="get">
-            <% if @only_problems %><input type="hidden" name="show" value="problems"><% end %>
-            <input type="date" name="date" value="<%= @date.iso8601 %>" max="<%= @today.iso8601 %>" onchange="this.form.submit()">
-          </form>
         </div>
 
-        <%# ---------- The day in four numbers ---------- %>
-        <div class="row el-cards">
-          <div class="col-md-3 col-6"><div class="el-card"><div class="el-num"><%= @counts[:came_in] %></div><div class="el-label">people came in</div></div></div>
-          <div class="col-md-3 col-6"><div class="el-card"><div class="el-num"><%= @counts[:off] %></div><div class="el-label">fingers switched off<br><small>(membership ended)</small></div></div></div>
-          <div class="col-md-3 col-6"><div class="el-card"><div class="el-num"><%= @counts[:back_on] %></div><div class="el-label">fingers switched back on<br><small>(renewed)</small></div></div></div>
-          <div class="col-md-3 col-6"><div class="el-card <%= 'el-card-alert' if @counts[:problems] > 0 %>"><div class="el-num"><%= @counts[:problems] %></div><div class="el-label">things to look at</div></div></div>
+        <%# ── Which day ── %>
+        <div class="el-daybar">
+          <a class="el-nav" href="<%= link_for.call(date: (@date - 1).iso8601) %>" title="Day before"><i class="fa-solid fa-chevron-left"></i></a>
+          <label class="el-daypick" title="Pick a day">
+            <i class="fa-regular fa-calendar"></i>
+            <span><b><%= day_name %></b> · <%= @date.strftime("%-d %B %Y") %></span>
+            <form action="<%= entry_logs_path %>" method="get">
+              <% unless @show == "all" %><input type="hidden" name="show" value="<%= @show %>"><% end %>
+              <input type="date" name="date" value="<%= @date.iso8601 %>" max="<%= @today.iso8601 %>" onchange="this.form.submit()">
+            </form>
+          </label>
+          <% if @date < @today %>
+            <a class="el-nav" href="<%= link_for.call(date: (@date + 1).iso8601) %>" title="Next day"><i class="fa-solid fa-chevron-right"></i></a>
+            <a class="el-today" href="<%= link_for.call(date: nil) %>">Back to today</a>
+          <% else %>
+            <span class="el-nav is-off"><i class="fa-solid fa-chevron-right"></i></span>
+          <% end %>
         </div>
 
-        <div class="el-tabs">
-          <a class="el-tab <%= 'el-tab-on' unless @only_problems %>" href="<%= entry_logs_path(date: @date.iso8601) %>">Everything</a>
-          <a class="el-tab <%= 'el-tab-on' if @only_problems %>" href="<%= entry_logs_path(date: @date.iso8601, show: 'problems') %>">Only things to look at</a>
+        <%# ── The day in four numbers ── %>
+        <div class="el-stats">
+          <div class="el-stat el-c-green">
+            <span class="el-stat-icon"><i class="fa-solid fa-door-open"></i></span>
+            <span><span class="el-stat-num"><%= @counts[:came_in] %></span><span class="el-stat-label">came in</span></span>
+          </div>
+          <div class="el-stat el-c-slate">
+            <span class="el-stat-icon"><i class="fa-solid fa-lock"></i></span>
+            <span><span class="el-stat-num"><%= @counts[:off] %></span><span class="el-stat-label">fingers switched off <small>membership ended</small></span></span>
+          </div>
+          <div class="el-stat el-c-teal">
+            <span class="el-stat-icon"><i class="fa-solid fa-lock-open"></i></span>
+            <span><span class="el-stat-num"><%= @counts[:back_on] %></span><span class="el-stat-label">fingers switched on <small>renewed</small></span></span>
+          </div>
+          <a class="el-stat el-c-amber <%= 'is-alert' if @counts[:problems] > 0 %>" href="<%= link_for.call(show: 'problems') %>">
+            <span class="el-stat-icon"><i class="fa-solid fa-bell"></i></span>
+            <span><span class="el-stat-num"><%= @counts[:problems] %></span><span class="el-stat-label">things to look at</span></span>
+          </a>
         </div>
 
-        <%# ---------- What happened, newest first ---------- %>
-        <div class="el-list">
+        <%# ── What happened ── %>
+        <div class="el-card">
+          <div class="el-toolbar">
+            <div class="el-tabs">
+              <a class="el-tab <%= 'is-on' if @show == 'all' %>" href="<%= link_for.call(show: nil) %>">Everything <span><%= @counts[:all] %></span></a>
+              <a class="el-tab <%= 'is-on' if @show == 'problems' %>" href="<%= link_for.call(show: 'problems') %>">To look at <span><%= @counts[:problems] %></span></a>
+              <a class="el-tab <%= 'is-on' if @show == 'entries' %>" href="<%= link_for.call(show: 'entries') %>">Who came <span><%= @counts[:came_in] %></span></a>
+            </div>
+            <div class="el-find">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="search" id="elFind" placeholder="Find a name…" autocomplete="off">
+            </div>
+          </div>
+
           <% if @items.empty? %>
             <div class="el-empty">
-              <%= @only_problems ? "Nothing to look at. All good! 👍" : "Nothing happened on this day yet." %>
+              <div class="el-empty-icon"><i class="fa-solid <%= @show == 'problems' ? 'fa-face-smile' : 'fa-mug-hot' %>"></i></div>
+              <div class="el-empty-title"><%= @show == "problems" ? "Nothing to look at. All good!" : "Nothing happened on this day yet." %></div>
             </div>
-          <% end %>
-          <% @items.each do |i| %>
-            <div class="el-row el-tone-<%= i[:tone] %>">
-              <div class="el-time"><%= EntryLogs::Sentence.clock(i[:at]) %></div>
-              <div class="el-icon"><%= i[:icon] %></div>
-              <div class="el-body">
-                <div class="el-text"><%= i[:text] %></div>
-                <% if i[:hint] %><div class="el-hint"><%= i[:hint] %></div><% end %>
+          <% else %>
+            <div class="el-timeline" id="elList">
+              <% @hours.each do |hour, items| %>
+                <div class="el-hour">
+                  <div class="el-hour-label"><%= hour.strftime("%-l %p") %></div>
+                  <% items.each do |i| %>
+                    <% icon, color = EntryLogs::Sentence.look(i) %>
+                    <div class="el-item el-tone-<%= i[:tone] %>" data-find="<%= i[:text].downcase %>">
+                      <div class="el-item-time"><%= EntryLogs::Sentence.clock(i[:at]) %></div>
+                      <div class="el-item-icon el-c-<%= color %>"><i class="fa-solid <%= icon %>"></i></div>
+                      <div class="el-item-body">
+                        <div class="el-item-text"><%= bold_name.call(i[:text], i[:name]) %></div>
+                        <% if i[:hint] %>
+                          <div class="el-item-hint"><i class="fa-solid fa-<%= %i[warn bad].include?(i[:tone]) ? 'hand-point-right' : 'circle-info' %>"></i> <%= i[:hint] %></div>
+                        <% end %>
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+              <% end %>
+              <div class="el-empty el-nomatch" hidden>
+                <div class="el-empty-icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+                <div class="el-empty-title">Nobody by that name on this day.</div>
               </div>
             </div>
           <% end %>
@@ -79,42 +129,143 @@
 </div>
 
 <style>
-  .el-page .el-status{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:12px;margin:6px 0 18px;
-    background:var(--sp-surface);border:1px solid var(--sp-border);border-left:5px solid var(--sp-muted)}
-  .el-page .el-status-icon{font-size:24px;line-height:1}
-  .el-page .el-status-text{font-size:17px;font-weight:600;color:var(--sp-text)}
-  .el-page .el-hint{font-size:14px;color:var(--sp-muted);margin-top:3px}
-  .el-page .el-daybar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
-  .el-page .el-day{font-size:18px;font-weight:700;color:var(--sp-text);margin:0 6px}
-  .el-page .el-btn{padding:7px 14px;border-radius:8px;border:1px solid var(--sp-border-2);color:var(--sp-text-2);background:var(--sp-surface);text-decoration:none}
-  .el-page .el-btn:hover{border-color:var(--sp-accent);color:var(--sp-text)}
-  .el-page .el-btn-accent{background:var(--sp-accent);border-color:var(--sp-accent);color:#fff}
-  .el-page .el-pick input{background:var(--sp-surface);color:var(--sp-text);border:1px solid var(--sp-border-2);border-radius:8px;padding:6px 10px;color-scheme:dark}
-  .el-page .el-cards .el-card{background:var(--sp-surface);border:1px solid var(--sp-border);border-radius:12px;padding:16px;margin-bottom:12px;text-align:center}
-  .el-page .el-num{font-family:'Oswald',sans-serif;font-size:32px;font-weight:700;color:var(--sp-text);line-height:1.1}
-  .el-page .el-label{color:var(--sp-text-2);font-size:14px}
-  .el-page .el-label small{color:var(--sp-muted)}
-  .el-page .el-card-alert{border-color:var(--sp-yellow)}
-  .el-page .el-card-alert .el-num{color:var(--sp-yellow)}
-  .el-page .el-tabs{display:flex;gap:8px;margin:4px 0 12px}
-  .el-page .el-tab{padding:7px 16px;border-radius:20px;border:1px solid var(--sp-border-2);color:var(--sp-text-2);text-decoration:none}
-  .el-page .el-tab-on{background:var(--sp-accent);border-color:var(--sp-accent);color:#fff}
-  .el-page .el-list{background:var(--sp-surface);border:1px solid var(--sp-border);border-radius:12px;overflow:hidden}
-  .el-page .el-row{display:flex;gap:14px;align-items:flex-start;padding:13px 18px;border-bottom:1px solid var(--sp-border);border-left:4px solid transparent}
-  .el-page .el-row:last-child{border-bottom:none}
-  .el-page .el-time{flex:0 0 82px;color:var(--sp-muted);font-size:14px;padding-top:2px;white-space:nowrap}
-  .el-page .el-icon{flex:0 0 26px;font-size:19px;line-height:1.2}
-  .el-page .el-text{font-size:16px;color:var(--sp-text)}
-  .el-page .el-tone-good{border-left-color:var(--sp-green)}
-  .el-page .el-tone-warn{border-left-color:var(--sp-yellow);background:var(--sp-yellow-bg)}
-  .el-page .el-tone-bad{border-left-color:var(--sp-red);background:var(--sp-red-bg)}
-  .el-page .el-empty{padding:28px;text-align:center;color:var(--sp-muted);font-size:16px}
-  @media (max-width:600px){.el-page .el-time{flex-basis:66px;font-size:13px}.el-page .el-text{font-size:15px}}
+  .el-page{
+    --el-green:#22c55e;--el-teal:#14b8a6;--el-amber:#f59e0b;--el-red:#ef4444;--el-blue:#3b82f6;--el-slate:#94a3b8;
+  }
+  .el-page .el-c-green{--c:var(--el-green)} .el-page .el-c-teal{--c:var(--el-teal)} .el-page .el-c-amber{--c:var(--el-amber)}
+  .el-page .el-c-red{--c:var(--el-red)} .el-page .el-c-blue{--c:var(--el-blue)} .el-page .el-c-slate{--c:var(--el-slate)}
+
+  /* status */
+  .el-page .el-hero{display:flex;align-items:center;gap:16px;padding:18px 22px;border-radius:16px;margin:4px 0 18px;
+    border:1px solid color-mix(in srgb,var(--c) 35%,transparent);
+    background:linear-gradient(120deg,color-mix(in srgb,var(--c) 18%,var(--sp-surface)) 0%,var(--sp-surface) 70%)}
+  .el-page .el-hero-good{--c:var(--el-green)} .el-page .el-hero-warn{--c:var(--el-amber)} .el-page .el-hero-bad{--c:var(--el-red)}
+  .el-page .el-hero-icon{width:52px;height:52px;flex:0 0 52px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-size:24px;color:#fff;background:var(--c);box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 18%,transparent)}
+  .el-page .el-hero-body{flex:1;min-width:0}
+  .el-page .el-hero-title{font-size:18px;font-weight:700;color:var(--sp-text)}
+  .el-page .el-hero-hint{font-size:14px;color:var(--sp-text-2);margin-top:3px;line-height:1.5}
+  .el-page .el-hero-live{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--sp-muted);white-space:nowrap}
+  .el-page .el-dot{width:8px;height:8px;border-radius:50%;background:var(--el-green);animation:elPulse 2s infinite}
+  @keyframes elPulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}70%{box-shadow:0 0 0 8px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+
+  /* day */
+  .el-page .el-daybar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+  .el-page .el-nav{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    background:var(--sp-surface);border:1px solid var(--sp-border);color:var(--sp-text-2);text-decoration:none;transition:all .15s}
+  .el-page a.el-nav:hover{border-color:var(--sp-accent);color:var(--sp-accent)}
+  .el-page .el-nav.is-off{opacity:.35}
+  .el-page .el-daypick{position:relative;display:flex;align-items:center;gap:10px;height:42px;padding:0 18px;margin:0;border-radius:12px;
+    background:var(--sp-surface);border:1px solid var(--sp-border);color:var(--sp-text-2);font-size:15px;cursor:pointer}
+  .el-page .el-daypick:hover{border-color:var(--sp-border-2)}
+  .el-page .el-daypick b{color:var(--sp-text)}
+  .el-page .el-daypick i{color:var(--sp-accent)}
+  .el-page .el-daypick form{position:absolute;inset:0;margin:0}
+  .el-page .el-daypick input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;color-scheme:dark}
+  .el-page .el-daypick input[type=date]::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+  .el-page .el-today{height:42px;display:flex;align-items:center;padding:0 16px;border-radius:12px;background:var(--sp-accent);color:#fff;
+    font-weight:600;font-size:14px;text-decoration:none}
+  .el-page .el-today:hover{background:var(--sp-accent-2);color:#fff}
+
+  /* numbers */
+  .el-page .el-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+  .el-page .el-stat{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:18px;border-radius:16px;background:var(--sp-surface);
+    border:1px solid var(--sp-border);text-decoration:none;position:relative;overflow:hidden;transition:transform .15s,border-color .15s}
+  .el-page .el-stat::after{content:'';position:absolute;right:-30px;top:-30px;width:110px;height:110px;border-radius:50%;
+    background:radial-gradient(circle,color-mix(in srgb,var(--c) 22%,transparent),transparent 70%)}
+  .el-page a.el-stat:hover{transform:translateY(-2px);border-color:var(--c)}
+  .el-page .el-stat.is-alert{border-color:color-mix(in srgb,var(--c) 60%,transparent)}
+  .el-page .el-stat-icon{width:44px;height:44px;flex:0 0 44px;border-radius:14px;display:flex;align-items:center;justify-content:center;
+    font-size:20px;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+  .el-page .el-stat-num{display:block;font-family:'Oswald',sans-serif;font-size:32px;font-weight:700;line-height:1;color:var(--sp-text)}
+  .el-page .el-stat.is-alert .el-stat-num{color:var(--c)}
+  .el-page .el-stat-label{display:block;font-size:13.5px;color:var(--sp-text-2);margin-top:5px;line-height:1.3}
+  .el-page .el-stat-label small{display:block;font-size:12px;color:var(--sp-muted)}
+
+  /* list */
+  .el-page .el-card{background:var(--sp-surface);border:1px solid var(--sp-border);border-radius:16px;overflow:hidden}
+  .el-page .el-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;
+    border-bottom:1px solid var(--sp-border)}
+  .el-page .el-tabs{display:flex;gap:4px;padding:4px;background:var(--sp-bg-2);border-radius:12px}
+  .el-page .el-tab{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:9px;color:var(--sp-text-2);font-size:14px;
+    font-weight:600;text-decoration:none;transition:all .15s}
+  .el-page .el-tab span{font-size:12px;padding:1px 7px;border-radius:10px;background:var(--sp-surface-2);color:var(--sp-muted)}
+  .el-page .el-tab:hover{color:var(--sp-text)}
+  .el-page .el-tab.is-on{background:var(--sp-accent);color:#fff}
+  .el-page .el-tab.is-on span{background:rgba(0,0,0,.2);color:#fff}
+  .el-page .el-find{position:relative}
+  .el-page .el-find i{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--sp-muted);font-size:13px}
+  .el-page .el-find input{height:40px;width:240px;padding:0 14px 0 36px;border-radius:10px;background:var(--sp-bg-2);
+    border:1px solid var(--sp-border);color:var(--sp-text);outline:none}
+  .el-page .el-find input:focus{border-color:var(--sp-accent)}
+
+  .el-page .el-timeline{padding:6px 0 10px}
+  .el-page .el-hour{position:relative}
+  .el-page .el-hour-label{position:sticky;top:0;z-index:1;padding:10px 20px 6px;font-size:12px;font-weight:700;letter-spacing:.8px;
+    text-transform:uppercase;color:var(--sp-muted);background:var(--sp-surface)}
+  .el-page .el-item{display:flex;align-items:flex-start;gap:14px;margin:0 12px;padding:10px 10px;border-radius:12px;transition:background .12s}
+  .el-page .el-item:hover{background:var(--sp-surface-2)}
+  .el-page .el-item[hidden],.el-page .el-hour[hidden],.el-page .el-nomatch[hidden]{display:none}
+  .el-page .el-item-time{flex:0 0 70px;padding-top:9px;font-size:13px;color:var(--sp-muted);text-align:right;white-space:nowrap}
+  .el-page .el-item-icon{width:38px;height:38px;flex:0 0 38px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-size:15px;color:var(--c);background:color-mix(in srgb,var(--c) 15%,transparent);position:relative}
+  .el-page .el-item-body{flex:1;min-width:0;padding-top:8px}
+  .el-page .el-item-text{font-size:15.5px;color:var(--sp-text-2);line-height:1.45}
+  .el-page .el-item-text strong{color:var(--sp-text);font-weight:700}
+  .el-page .el-item-hint{display:inline-flex;gap:8px;align-items:flex-start;margin-top:7px;padding:8px 12px;border-radius:10px;
+    font-size:13.5px;line-height:1.45;color:var(--sp-text-2);background:var(--sp-bg-2)}
+  .el-page .el-item-hint i{margin-top:3px;color:var(--sp-muted)}
+  .el-page .el-tone-warn{background:color-mix(in srgb,var(--el-amber) 7%,transparent)}
+  .el-page .el-tone-bad{background:color-mix(in srgb,var(--el-red) 8%,transparent)}
+  .el-page .el-tone-warn .el-item-hint{background:color-mix(in srgb,var(--el-amber) 12%,transparent);color:#fcd9a0}
+  .el-page .el-tone-warn .el-item-hint i{color:var(--el-amber)}
+  .el-page .el-tone-bad .el-item-hint{background:color-mix(in srgb,var(--el-red) 13%,transparent);color:#fecaca}
+  .el-page .el-tone-bad .el-item-hint i{color:var(--el-red)}
+
+  .el-page .el-empty{padding:56px 20px;text-align:center}
+  .el-page .el-empty-icon{width:72px;height:72px;margin:0 auto 14px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-size:30px;color:var(--sp-accent);background:var(--sp-accent-glow)}
+  .el-page .el-empty-title{font-size:17px;font-weight:600;color:var(--sp-text-2)}
+
+  @media (max-width:991px){.el-page .el-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media (max-width:600px){
+    .el-page .el-hero{flex-wrap:wrap;padding:16px}
+    .el-page .el-hero-live{width:100%}
+    .el-page .el-stat{padding:14px;gap:8px}
+    .el-page .el-stat-icon{width:38px;height:38px;flex-basis:38px;font-size:16px}
+    .el-page .el-stat-num{font-size:26px}
+    .el-page .el-find,.el-page .el-find input{width:100%}
+    .el-page .el-tabs{width:100%;overflow-x:auto}
+    .el-page .el-tab{white-space:nowrap;padding:8px 10px}
+    .el-page .el-item{margin:0 6px;gap:10px}
+    .el-page .el-item-time{flex-basis:56px;font-size:12px}
+    .el-page .el-item-text{font-size:15px}
+  }
 </style>
 
-<% if @date == @today %>
 <script>
-  // Keep today's page fresh without anyone pressing refresh.
-  setTimeout(function () { window.location.reload(); }, 60000);
+  (function () {
+    var find = document.getElementById('elFind');
+    var list = document.getElementById('elList');
+    if (find && list) {
+      find.addEventListener('input', function () {
+        var q = find.value.trim().toLowerCase(), shown = 0;
+        list.querySelectorAll('.el-hour').forEach(function (hour) {
+          var any = false;
+          hour.querySelectorAll('.el-item').forEach(function (item) {
+            var hit = !q || item.dataset.find.indexOf(q) !== -1;
+            item.hidden = !hit; if (hit) { any = true; shown++; }
+          });
+          hour.hidden = !any;
+        });
+        list.querySelector('.el-nomatch').hidden = shown > 0;
+      });
+    }
+    <% if @date == @today %>
+    // Keep today's page fresh, but never while someone is typing a name.
+    setInterval(function () {
+      if (!find || (!find.value && document.activeElement !== find)) window.location.reload();
+    }, 60000);
+    <% end %>
+  })();
 </script>
-<% end %>

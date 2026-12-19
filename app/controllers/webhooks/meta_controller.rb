@@ -27,8 +27,12 @@ class Webhooks::MetaController < ApplicationController
         statuses.each { |status| process_status(status) }
 
         # Handle incoming messages from members
+        # The sender's WhatsApp profile name, so a non-member shows as
+        # "Radhey" in the inbox and in the forward instead of a bare number.
+        names = (value.dig('contacts') || []).to_h { |c| [c['wa_id'].to_s, c.dig('profile', 'name').to_s] }
+
         messages = value.dig('messages') || []
-        messages.each { |message| process_incoming(message) }
+        messages.each { |message| process_incoming(message, names[message['from'].to_s]) }
       end
     end
 
@@ -154,7 +158,7 @@ class Webhooks::MetaController < ApplicationController
     Rails.logger.error "[MetaWebhook] Reaction error: #{e.message}"
   end
 
-  def process_incoming(message)
+  def process_incoming(message, profile_name = nil)
     from    = message['from']
     wamid   = message['id']
     type    = message['type'] || 'text'
@@ -176,10 +180,10 @@ class Webhooks::MetaController < ApplicationController
     # type and (for documents) the original file name.
     media = message[type].is_a?(Hash) ? message[type] : {}
 
-    TrnWhatsappInbox.create!(
+    row = TrnWhatsappInbox.create!(
       wi_compcode:    'SF',
       wi_from_number: from,
-      wi_member_name: member&.mmbr_name,
+      wi_member_name: member&.mmbr_name.presence || profile_name.to_s.first(100).presence,
       wi_message_type: type,
       wi_body:        body,
       wi_wamid:       wamid,
@@ -189,6 +193,9 @@ class Webhooks::MetaController < ApplicationController
       wi_media_mime:  media['mime_type'],
       wi_media_name:  media['filename']
     )
+
+    # Auto-reply "this chat is automated" and forward it to the gym phone.
+    WhatsappInboundJob.schedule(row)
 
     Rails.logger.info "[MetaWebhook] Incoming message from #{from}: #{body}"
   rescue => e

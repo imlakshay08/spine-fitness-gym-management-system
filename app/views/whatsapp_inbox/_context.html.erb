@@ -10,7 +10,7 @@
 <div class="wai-ctx-head">
   <span class="wai-avatar wai-avatar-lg wai-tone-<%= wa_avatar_tone(chat[:name]) %>"><%= chat[:initial] %></span>
   <div class="wai-ctx-name"><%= chat[:name] %></div>
-  <div class="wai-ctx-phone"><i class="fa-brands fa-whatsapp"></i> <%= chat[:number].to_s.length >= 12 ? "+#{chat[:number]}" : chat[:number] %></div>
+  <div class="wai-ctx-phone"><i class="fa-brands fa-whatsapp"></i> <%= wa_pretty_number(chat[:number]) %></div>
 
   <% if member %>
     <div class="wai-ctx-code">Member ID <%= member.id %><%= " · #{member.mmbr_code}" if member.mmbr_code.present? %></div>

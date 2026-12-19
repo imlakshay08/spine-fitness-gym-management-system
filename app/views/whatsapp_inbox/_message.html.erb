@@ -66,7 +66,11 @@
       <p class="wai-text"><%= item[:body] %></p>
     <% elsif media.blank? %>
       <p class="wai-text wai-text-muted">
-        <%= kind == 'sticker' ? 'Sticker — not saved' : "#{kind.presence&.humanize || 'Unsupported'} message" %>
+        <%= case kind
+            when 'sticker' then 'Sticker — not saved'
+            when 'unsupported', '' then "🚫 This kind of message (like a poll or a view-once photo) can't be shown here."
+            else "#{kind.humanize} message"
+            end %>
       </p>
     <% end %>
 

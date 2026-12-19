@@ -16,17 +16,23 @@ class EntryLogsController < ApplicationController
     @today    = ZONE.today
     @date     = (Date.iso8601(params[:date].to_s) rescue nil) || @today
     @date     = @today if @date > @today
-    @only_problems = params[:show] == "problems"
+    @show = %w[problems entries].include?(params[:show]) ? params[:show] : "all"
+    @only_problems = @show == "problems"
 
     items = attendance_items + event_items
+    problem = ->(i) { %i[warn bad].include?(i[:tone]) }
     @counts = {
+      all:      items.size,
       came_in:  items.count { |i| i[:kind] == :entry },
       off:      items.count { |i| i[:kind] == "member_blocked" },
       back_on:  items.count { |i| i[:kind] == "member_restored" },
-      problems: items.count { |i| %i[warn bad].include?(i[:tone]) }
+      problems: items.count(&problem)
     }
-    items = items.select { |i| %i[warn bad].include?(i[:tone]) } if @only_problems
+    items = items.select(&problem)                   if @show == "problems"
+    items = items.select { |i| i[:kind] == :entry }  if @show == "entries"
     @items  = items.sort_by { |i| i[:at] }.reverse
+    # Newest hour first, the way the owner reads the day: "what happened at 6?"
+    @hours  = @items.group_by { |i| i[:at].beginning_of_hour }
     @status = laptop_status
   end
 
