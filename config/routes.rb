@@ -190,6 +190,9 @@ Rails.application.routes.draw do
     end
     get 'media/:id', action: :media, on: :collection, as: :media
   end
+  # Tap-to-open links in forwarded WhatsApp messages (no login, signed token).
+  get 'm/:token'      => 'shared_media#show', as: :shared_media,      constraints: { token: /[0-9]+\.[0-9a-f]+/ }
+  get 'm/:token/file' => 'shared_media#file', as: :shared_media_file, constraints: { token: /[0-9]+\.[0-9a-f]+/ }
   get   'cron/send_expiry_whatsapp'=>'cron#send_expiry_whatsapp'
   post "/webhooks/interakt" => "webhooks/interakt#receive"
   get 'cron/sync_subscription_status'  => 'cron#sync_subscription_status'

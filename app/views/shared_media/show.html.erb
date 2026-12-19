@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Message from <%= @sender %> · Spine Fitness</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:#0b141a;color:#e9edef;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+      display:flex;flex-direction:column;align-items:center;padding:20px 14px}
+    .card{width:100%;max-width:520px;background:#202c33;border-radius:14px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+    .head{padding:14px 16px;border-bottom:1px solid #2a3942}
+    .who{font-size:17px;font-weight:600}
+    .sub{font-size:13px;color:#8696a0;margin-top:3px}
+    .media{background:#000;display:flex;justify-content:center}
+    .media img,.media video{max-width:100%;max-height:70vh;display:block}
+    .audio{padding:22px 16px;background:#111b21}
+    .audio audio{width:100%}
+    .file{padding:22px 16px;background:#111b21;font-size:15px}
+    .caption{padding:12px 16px;font-size:15px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+    .actions{display:flex;gap:10px;padding:12px 16px 16px}
+    .btn{flex:1;text-align:center;padding:12px;border-radius:10px;text-decoration:none;font-weight:600;font-size:15px}
+    .btn-green{background:#00a884;color:#111b21}
+    .btn-dark{background:#2a3942;color:#e9edef}
+    .foot{margin-top:14px;font-size:12px;color:#8696a0;text-align:center;max-width:520px;line-height:1.5}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="who"><%= @sender %></div>
+      <div class="sub"><%= @phone %> · <%= @when.strftime('%-d %b, %-l:%M %p') %></div>
+    </div>
+
+    <% case @kind %>
+    <% when 'image' %>
+      <div class="media"><img src="<%= @file_url %>" alt="Photo"></div>
+    <% when 'video' %>
+      <div class="media"><video src="<%= @file_url %>" controls playsinline autoplay muted loop></video></div>
+    <% when 'audio' %>
+      <div class="audio"><audio src="<%= @file_url %>" controls preload="auto"></audio></div>
+    <% else %>
+      <div class="file">📄 <%= @message.wi_media_name.presence || 'Document' %></div>
+    <% end %>
+
+    <% if @message.wi_body.present? %>
+      <div class="caption"><%= @message.wi_body %></div>
+    <% end %>
+
+    <div class="actions">
+      <a class="btn btn-green" href="https://wa.me/<%= @message.wi_from_number.to_s.gsub(/\D/, '') %>">Reply on WhatsApp</a>
+      <a class="btn btn-dark" href="<%= @file_url %>?download=1">Download</a>
+    </div>
+  </div>
+  <div class="foot">Sent to the Spine Fitness automated WhatsApp number. This private link works for 30 days.</div>
+</body>
+</html>

@@ -135,7 +135,7 @@ class WhatsappInboundJob < ApplicationJob
     sender = sender_name(message)
     phone  = ApplicationController.helpers.wa_pretty_number(number)
     text   = burst.map { |m| describe(m) }.join(' | ')
-    text   = "#{text.first(MAX_TEXT - 1)}…" if text.length > MAX_TEXT
+    text   = shorten(text) if text.length > MAX_TEXT
 
     values = [sender, phone, text]
     sent = self.class.forward_numbers.map { |to| forward_to(to, message, values) }
@@ -182,6 +182,16 @@ class WhatsappInboundJob < ApplicationJob
     message.wi_member_name.presence || 'Unknown (not a member)'
   end
 
+  # Cut long text but never through a link, which would then open nothing:
+  # links are moved to the end and the words before them trimmed.
+  def shorten(text)
+    links = text.scan(%r{https?://\S+})
+    words = text.gsub(%r{\s*https?://\S+}, '').strip
+    room  = MAX_TEXT - links.sum { |l| l.length + 1 } - 1
+    words = room.positive? ? "#{words.first(room)}…" : ''
+    ([words.presence] + links).compact.join(' ').first(MAX_TEXT)
+  end
+
   # Template parameters may not contain new lines, tabs or long runs of spaces.
   def describe(m)
     body = m.wi_body.to_s.gsub(/[\r\n\t]+/, ' ').squeeze(' ').strip
@@ -196,7 +206,10 @@ class WhatsappInboundJob < ApplicationJob
             when 'contacts'       then '[Contact card]'
             else '[A message WhatsApp cannot show here]'
             end
-    [label, body.presence].compact.join(' ').presence || '[Empty message]'
+    # Attachments get a private tap-to-open link (see SharedMediaController):
+    # the template can only carry text, and staff never log in.
+    link = SharedMediaController.url_for(m) if m.wi_media_id.present?
+    [label, body.presence, link].compact.join(' ').presence || '[Empty message]'
   end
 
   def error_of(response)
