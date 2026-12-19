@@ -9,7 +9,20 @@ import threading
 from sync_access import sync_device_access
 
 app = Flask(__name__)
-CORS(app)  # allow browser requests from any origin
+# Browsers may call this API only from the gym's own website.
+CORS(app, origins=ENROLL_ALLOWED_ORIGINS)
+
+
+@app.before_request
+def reject_foreign_origins():
+    """CORS only stops a browser from READING the reply; the request itself
+    would still run. So refuse any browser request from another site outright,
+    before it can touch the device. Requests with no Origin (curl, scripts on
+    this laptop) are allowed: the API only listens on 127.0.0.1."""
+    origin = (request.headers.get("Origin") or "").rstrip("/")
+    if origin and origin not in ENROLL_ALLOWED_ORIGINS:
+        print(f"Refused enroll API request from origin {origin}")
+        return jsonify({"status": False, "message": "Origin not allowed"}), 403
 
 # Single global lock — only one enrollment at a time, gym-wide
 enrollment_lock = threading.Lock()

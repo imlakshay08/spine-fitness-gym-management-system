@@ -50,6 +50,16 @@ API_HEADERS = {"Authorization": f"Bearer {BIOMETRIC_API_TOKEN}"} if BIOMETRIC_AP
 
 POLL_INTERVAL_SECONDS = _setting("POLL_INTERVAL_SECONDS", 20, int)
 
+# --- Enrollment API (enroll_api.py, localhost:5000) ---------------------
+# Only these web pages may ask the gym laptop to enroll a finger. Any other
+# site open in a browser on that laptop is refused. Comma-separated.
+ENROLL_ALLOWED_ORIGINS = [
+    o.strip().rstrip("/")
+    for o in (_setting("ENROLL_ALLOWED_ORIGINS")
+              or "https://spine-fitness.com,https://www.spine-fitness.com").split(",")
+    if o.strip()
+]
+
 
 def require_settings():
     """Fail loudly at startup rather than silently talking to the wrong place."""

@@ -16,3 +16,7 @@ COMP_CODE      = "SF"
 BIOMETRIC_API_TOKEN = ""
 
 POLL_INTERVAL_SECONDS = 20
+
+# Optional: web pages allowed to call enroll_api (comma-separated).
+# Default: "https://spine-fitness.com,https://www.spine-fitness.com"
+# ENROLL_ALLOWED_ORIGINS = "https://spine-fitness.com,https://www.spine-fitness.com"
