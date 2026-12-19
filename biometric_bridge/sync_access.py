@@ -4,7 +4,13 @@ from zk.user import User
 from zk.finger import Finger
 import requests
 import time
+from datetime import datetime
 from config import *
+import event_log
+
+# A sync that takes the device away from members for longer than this is
+# worth telling the owner about ("the machine was busy for 5 seconds").
+BUSY_REPORT_SECONDS = 3
 
 def get_device_audit():
     try:
@@ -18,9 +24,15 @@ def get_device_audit():
             params={"compcode": COMP_CODE, "device_sn": DEVICE_SN},
             timeout=60
         )
+    except Exception as e:
+        event_log.website_failed()
+        print(f"Could not fetch device audit: {e}")
+        return []
+    event_log.website_ok()
+    try:
         return response.json().get("mappings", [])
     except Exception as e:
-        print(f"Could not fetch device audit: {e}")
+        print(f"Could not read device audit ({response.status_code}): {e}")
         return []
 
 
@@ -64,7 +76,7 @@ def restore_user_to_device(conn, mapping):
 
         if not uid or not templates_data:
             print(f"    No template data for {name}, skipping restore")
-            return
+            return False
 
         user_obj = User(
             uid=int(uid), name=name[:24], privilege=0,
@@ -76,8 +88,17 @@ def restore_user_to_device(conn, mapping):
         ]
         conn.save_user_template(user=user_obj, fingers=fingers)
         print(f"    Restored: {name} (device_user_id={device_user_id})")
+        return True
     except Exception as e:
         print(f"    Could not restore {mapping.get('member_name')}: {e}")
+        return False
+
+
+def _member_fields(mapping):
+    """What Rails needs to name the member in the Entry Logs."""
+    return {"device_user_id": str(mapping.get("device_user_id")),
+            "member_id": str(mapping.get("member_id")),
+            "member_name": mapping.get("member_name")}
 
 
 def sync_device_access(dry_run=False):
@@ -158,12 +179,16 @@ def sync_device_access(dry_run=False):
                                   f"(device_user_id={device_user_id}) — "
                                   f"template save failed, will retry next sync")
                             skipped_count += 1
+                            event_log.emit_once_per_day(f"postponed-{device_user_id}",
+                                                        "block_postponed", **_member_fields(mapping))
                             continue  # do NOT delete — retry next sync cycle
 
                     conn.delete_user(uid=user.uid)
                     print(f"  BLOCKED: {mapping['member_name']} "
                           f"(device_user_id={device_user_id}, uid={user.uid}, {tag})")
                     blocked_count += 1
+                    if mapping["is_active_mapping"]:   # an old duplicate finger is just tidying
+                        event_log.emit("member_blocked", **_member_fields(mapping))
             else:
                 allowed_count += 1
 
@@ -183,19 +208,32 @@ def sync_device_access(dry_run=False):
                     print(f"  [DRY RUN] WOULD RESTORE: {mapping['member_name']} "
                           f"(device_user_id={device_user_id})")
                 else:
-                    restore_user_to_device(conn, mapping)
+                    if restore_user_to_device(conn, mapping):
+                        event_log.emit("member_restored", **_member_fields(mapping))
+                    else:
+                        event_log.emit_once_per_day(f"restore-failed-{device_user_id}",
+                                                    "restore_failed", **_member_fields(mapping))
             else:
                 print(f"  ALLOW but no stored template for {mapping['member_name']} "
                       f"(device_user_id={device_user_id}) — needs re-enrollment")
+                event_log.emit_once_per_day(f"reenroll-{device_user_id}",
+                                            "needs_reenrollment", **_member_fields(mapping))
 
         conn.enable_device()
+        locked_secs = time.monotonic() - locked_at
         print(f"Sync complete. Allowed={allowed_count}, Blocked={blocked_count}, "
               f"Skipped={skipped_count}, Orphans (unmapped, untouched)={orphan_count}, "
-              f"device locked for {time.monotonic() - locked_at:.1f}s "
+              f"device locked for {locked_secs:.1f}s "
               f"(users read in {users_secs:.1f}s, {templates_note})")
+        if locked_secs >= BUSY_REPORT_SECONDS:
+            event_log.emit("machine_busy", seconds=round(locked_secs, 1))
 
     except Exception as e:
         print(f"Sync error: {e}")
+        # Report at most once an hour: if the machine is unreachable this
+        # repeats every minute.
+        event_log.emit_once_per_day(f"sync-error-{datetime.now():%H}", "sync_error",
+                                    error=str(e)[:200])
         import traceback
         traceback.print_exc()
     finally:

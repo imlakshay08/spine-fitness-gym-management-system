@@ -10,6 +10,7 @@ import requests as req
 from config import *
 import threading
 from sync_access import sync_device_access
+import event_log
 
 app = Flask(__name__)
 # Browsers may call this API only from the gym's own website.
@@ -25,6 +26,7 @@ def reject_foreign_origins():
     origin = (request.headers.get("Origin") or "").rstrip("/")
     if origin and origin not in ENROLL_ALLOWED_ORIGINS:
         print(f"Refused enroll API request from origin {origin}")
+        event_log.emit_once_per_day(f"refused-{origin}", "foreign_site_blocked", origin=origin[:100])
         return jsonify({"status": False, "message": "Origin not allowed"}), 403
 
 # Single global lock — only one enrollment at a time, gym-wide
@@ -81,6 +83,7 @@ def enroll():
 
     # Only one enrollment can run at a time across the whole gym
     if not enrollment_lock.acquire(blocking=False):
+        event_log.emit("enroll_busy", member_id=str(member_id), member_name=member_name)
         return jsonify({
             'status': False,
             'message': 'Another enrollment is currently in progress. Please wait until that member finishes scanning, then try again.'
@@ -143,6 +146,8 @@ def enroll():
         # Run sync in background so access status is corrected immediately
        # threading.Thread(target=sync_device_access, daemon=True).start()
 
+        event_log.emit("enroll_started", member_id=str(member_id), member_name=member_name,
+                       device_user_id=str(new_device_user_id))
         return jsonify({
             'status': True,
             'message': f'Old fingers removed — ask {member_name} to scan new finger now!',
@@ -150,6 +155,8 @@ def enroll():
         })
 
     except Exception as e:
+        event_log.emit("enroll_failed", member_id=str(member_id), member_name=member_name,
+                       error=str(e)[:200])
         return jsonify({'status': False, 'message': str(e)}), 500
     finally:
         try:

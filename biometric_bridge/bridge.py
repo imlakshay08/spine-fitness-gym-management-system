@@ -9,6 +9,7 @@ import threading
 from datetime import datetime, date
 from config import *
 from sync_access import sync_device_access
+import event_log
 
 def send_to_rails(payload):
     try:
@@ -18,9 +19,11 @@ def send_to_rails(payload):
             json=payload,
             timeout=15
         )
+        event_log.website_ok()
         print(f"Sent: {payload} | Response: {response.status_code}")
         return response.status_code in (200, 404)
     except Exception as e:
+        event_log.website_failed()
         print("Rails API error:", e)
         return False
 
@@ -85,6 +88,7 @@ def sync_device_time(conn):
 
 def main():
     require_settings()
+    event_log.emit("bridge_started")
 
     # Start sync scheduler in background thread
     sync_thread = threading.Thread(target=sync_scheduler, daemon=True)
@@ -144,6 +148,9 @@ def main():
             time.sleep(POLL_INTERVAL_SECONDS)
     except Exception as e:
         print("Device connection error:", e)
+        # The bridge stops after this, so send the news before it goes.
+        event_log.emit("device_connection_lost", error=str(e)[:200])
+        event_log.flush(timeout=8)
     finally:
         try:
             conn.enable_device()
