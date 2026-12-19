@@ -1,6 +1,22 @@
 # Database backups
 
-## The situation
+## Automatic nightly backups (since 2026-12-19)
+
+The Railway service in [ops/db-backup](../ops/db-backup/README.md) copies the
+whole database every night at **02:00 IST** to the private Cloudflare R2
+bucket `spine-db-backups`, which keeps 30 nights. First run: 30 tables,
+744 KB compressed. **Restore tested the same night**: the R2 copy loaded
+into a scratch local database with no errors and held that evening's
+entries, payments, WhatsApp messages and 219 fingerprint templates.
+
+To restore: download the newest `.sql.gz` from Cloudflare → R2 →
+`spine-db-backups` → Objects, unpack it (`gzip -d`), and load it into a
+**test** database first. Keep one copy a month in `C:\spine-backups` as an
+independent copy.
+
+The manual procedure below still works and is the fallback.
+
+## The situation before automatic backups
 
 **Railway's own backups are not available on this plan.** The Backups tab on the
 MySQL service reads *"Backups and point-in-time recovery (PITR) are only
