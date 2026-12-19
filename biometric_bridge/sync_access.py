@@ -99,10 +99,27 @@ def sync_device_access(dry_run=False):
         locked_at = time.monotonic()   # device ignores finger scans until enable_device()
 
         device_users = conn.get_users()
-        templates = conn.get_templates()
+        users_secs = time.monotonic() - locked_at
+
+        # Reading every fingerprint on the device is the slow part of the sync
+        # (~4-5 s with ~100 members), and the device ignores finger scans the
+        # whole time. Templates are only needed to back up a member who is
+        # about to be blocked, which is rare — so read them only then.
+        needs_templates = (not dry_run) and any(
+            user.privilege != 14
+            and (m := mappings_by_device_user_id.get(str(user.user_id)))
+            and m["access"] == "DENY"
+            and m["is_active_mapping"]
+            for user in device_users
+        )
         templates_by_uid = {}
-        for t in templates:
-            templates_by_uid.setdefault(t.uid, []).append(t)
+        if needs_templates:
+            t0 = time.monotonic()
+            for t in conn.get_templates():
+                templates_by_uid.setdefault(t.uid, []).append(t)
+            templates_note = f"templates read in {time.monotonic() - t0:.1f}s"
+        else:
+            templates_note = "templates not needed"
 
         present_device_user_ids = set()
         blocked_count = 0
@@ -174,7 +191,8 @@ def sync_device_access(dry_run=False):
         conn.enable_device()
         print(f"Sync complete. Allowed={allowed_count}, Blocked={blocked_count}, "
               f"Skipped={skipped_count}, Orphans (unmapped, untouched)={orphan_count}, "
-              f"device locked for {time.monotonic() - locked_at:.1f}s")
+              f"device locked for {time.monotonic() - locked_at:.1f}s "
+              f"(users read in {users_secs:.1f}s, {templates_note})")
 
     except Exception as e:
         print(f"Sync error: {e}")

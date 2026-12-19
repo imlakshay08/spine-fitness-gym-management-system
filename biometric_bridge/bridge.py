@@ -113,6 +113,10 @@ def main():
 
         # Sync device clock to laptop time on every startup
         sync_device_time(conn)
+        # Hand the device straight back to members. Reading attendance below
+        # does not need it disabled, and before this the device stayed locked
+        # until the first sync re-enabled it — forever, if Rails was down.
+        conn.enable_device()
 
         print("Connected to device")
         print(f"Fetching TODAY's attendance logs only ({date.today()})...")
