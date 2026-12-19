@@ -158,5 +158,24 @@ def main():
         except:
             pass
 
+def only_one_copy():
+    """Two bridges at once would fight over the fingerprint device. Holding a
+    private port on this laptop means only one copy can run: a second copy,
+    from a double-clicked start file or the watchdog, closes straight away."""
+    import socket, sys
+    guard = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        guard.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    except (AttributeError, OSError):
+        pass
+    try:
+        guard.bind(("127.0.0.1", 5059))
+        guard.listen(1)
+    except OSError:
+        print("Another copy of the bridge is already running - this copy is closing.")
+        sys.exit(0)
+    return guard
+
 if __name__ == "__main__":
+    _guard = only_one_copy()  # keep the reference: the port is held while it lives
     main()
