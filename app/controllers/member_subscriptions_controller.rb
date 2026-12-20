@@ -124,26 +124,37 @@ class MemberSubscriptionsController < ApplicationController
       end
 
       if isFlags
-        TrnPayment.create(
-          pay_compcode: @compcodes,
-          pay_no: generate_code(table: TrnPayment, column: "pay_no", prefix: "PAY", compcode: @compcodes),
-          pay_ref_type: 'MEMBER_SUBSCRIPTION',
-          pay_ref_id: subscription.id,
-          pay_date: params[:pay_date].presence || Date.today.strftime("%d-%b-%Y"),
-          pay_amount: params[:pay_amount],
-          pay_mode: params[:pay_mode],
-          pay_remarks: params[:pay_remarks].presence || 'Dues payment'
-        )
+        # All or nothing: the payment row and the subscription's "amount paid"
+        # are saved together, or neither is (needs InnoDB tables, see
+        # db/manual/20261220160000_myisam_to_innodb.sql).
+        begin
+          TrnPayment.transaction do
+            TrnPayment.create!(
+              pay_compcode: @compcodes,
+              pay_no: generate_code(table: TrnPayment, column: "pay_no", prefix: "PAY", compcode: @compcodes),
+              pay_ref_type: 'MEMBER_SUBSCRIPTION',
+              pay_ref_id: subscription.id,
+              pay_date: params[:pay_date].presence || Date.today.strftime("%d-%b-%Y"),
+              pay_amount: params[:pay_amount],
+              pay_mode: params[:pay_mode].to_s,
+              pay_remarks: (params[:pay_remarks].presence || 'Dues payment').to_s.first(50)
+            )
 
-        # Keep the denormalized field in sync with the ledger total.
-        total_paid = TrnPayment.where(
-          pay_ref_type: 'MEMBER_SUBSCRIPTION', pay_ref_id: subscription.id
-        ).sum(:pay_amount)
-        subscription.update(ms_amount_paid: total_paid)
+            # Keep the denormalized field in sync with the ledger total.
+            total_paid = TrnPayment.where(
+              pay_ref_type: 'MEMBER_SUBSCRIPTION', pay_ref_id: subscription.id
+            ).sum(:pay_amount)
+            subscription.update!(ms_amount_paid: total_paid)
+          end
 
-        message = "Payment recorded successfully"
-        process_request_log_data("SAVE", "Member Subscription",
-          "Collected payment #{params[:pay_amount]} for subscription #{subscription.ms_sbscrptn_no}")
+          message = "Payment recorded successfully"
+          process_request_log_data("SAVE", "Member Subscription",
+            "Collected payment #{params[:pay_amount]} for subscription #{subscription.ms_sbscrptn_no}")
+        rescue ActiveRecord::ActiveRecordError => e
+          Rails.logger.error "[CollectPayment] rolled back for subscription #{subscription.id}: #{e.class}: #{e.message}"
+          message = "Could not record the payment, so nothing was saved. Please try again."
+          isFlags = false
+        end
       end
 
       respond_to do |format|
@@ -345,17 +356,32 @@ class MemberSubscriptionsController < ApplicationController
                  end
                    if isFlags
                        savegrp = TrnMemberSubscription.new(member_subscription_params)
-                       if savegrp.save
-                       TrnPayment.create(
-                          pay_compcode: @compcodes,
-                          pay_no: generate_code(table: TrnPayment,column: "pay_no",prefix: "PAY",compcode: session[:loggedUserCompCode]),
-                          pay_ref_type: 'MEMBER_SUBSCRIPTION',
-                          pay_ref_id: savegrp.id,
-                          pay_date: params[:ms_start_date],
-                          pay_amount: params[:ms_amount_paid],
-                          pay_mode: params[:ms_payment_mode],
-                          pay_remarks: 'Subscription payment'
-                        )
+                       # All or nothing: the subscription and its first
+                       # payment are saved together, or neither is. Before,
+                       # a failed payment left a subscription with no payment
+                       # while staff still saw "Data saved successfully".
+                       saved = false
+                       begin
+                         TrnMemberSubscription.transaction do
+                           savegrp.save!
+                           TrnPayment.create!(
+                             pay_compcode: @compcodes,
+                             pay_no: generate_code(table: TrnPayment,column: "pay_no",prefix: "PAY",compcode: session[:loggedUserCompCode]),
+                             pay_ref_type: 'MEMBER_SUBSCRIPTION',
+                             pay_ref_id: savegrp.id,
+                             pay_date: params[:ms_start_date],
+                             pay_amount: params[:ms_amount_paid],
+                             pay_mode: params[:ms_payment_mode].to_s,
+                             pay_remarks: 'Subscription payment'
+                           )
+                         end
+                         saved = true
+                       rescue ActiveRecord::ActiveRecordError => e
+                         Rails.logger.error "[SubscriptionSave] rolled back for #{params[:ms_sbscrptn_no]}: #{e.class}: #{e.message}"
+                         message = "Could not save the subscription, so nothing was saved. Please try again."
+                         isFlags = false
+                       end
+                       if saved
                            # Confirmation + receipt to the member. Queued, and
                            # deliberately swallowed on failure: WhatsApp being
                            # down must never cost the gym a saved subscription.
