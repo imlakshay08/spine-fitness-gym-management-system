@@ -16,9 +16,13 @@ class Api::AdmsController < ApplicationController
     body = request.body.read
     Rails.logger.info "ADMS received: #{body}"
 
-    # Extract device SN from header line
-    sn_match = body.match(/SN=([^\s&\r\n]+)/i)
-    device_sn = sn_match ? sn_match[1] : ENV['DEVICE_SERIAL'].to_s
+    # The machine reports its serial in the URL (/iclock/cdata?SN=...), which
+    # is also what verify_known_device checked. Older firmware puts it in the
+    # body instead; the single-device default is the last resort.
+    sn_match  = body.match(/SN=([^\s&\r\n]+)/i)
+    device_sn = request.query_parameters['SN'].presence ||
+                (sn_match && sn_match[1]) ||
+                ENV['DEVICE_SERIAL'].to_s
 
     body.each_line do |line|
       line = line.strip

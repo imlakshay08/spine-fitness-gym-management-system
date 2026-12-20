@@ -34,6 +34,14 @@ Rails.application.configure do
   # ActionMailer::Base.deliveries array.
   config.action_mailer.delivery_method = :test
 
+  # db/schema.rb is not maintained (schema changes are hand-run SQL in
+  # db/manual), so never let Rails rebuild the test database from it.
+  # Build it with `bin/rails test_db:build` instead.
+  config.active_record.maintain_test_schema = false
+
+  # Jobs are captured, never run: a test must not send a real WhatsApp.
+  config.active_job.queue_adapter = :test
+
   # Print deprecation notices to the stderr.
   config.active_support.deprecation = :stderr
 
