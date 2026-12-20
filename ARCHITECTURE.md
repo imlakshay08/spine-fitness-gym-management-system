@@ -23,7 +23,7 @@ This document is the on-ramp for anyone touching the codebase for the first time
 | PDF | `prawn ~> 1.2.1` + `prawn-table ~> 0.1.0` |
 | Sessions | Cookie store (`_ihm_session`, 30-day TTL) + `activerecord-session_store` gem available |
 | HTTP client | `rest-client`, `faraday`, `Net::HTTP` (mixed) |
-| Background jobs | `ActiveJob` with **`:async` adapter** (in-process, no Redis/Sidekiq) |
+| Background jobs | `ActiveJob` on **Solid Queue** (jobs stored in MySQL, worker runs as threads inside Puma) when `SOLID_QUEUE=on`; otherwise the old in-memory `:async` adapter |
 | Pagination | `will_paginate ~> 3.3` |
 | Biometric bridge | Python 3 + `pyzk` + Flask (separate repo dir [biometric_bridge/](biometric_bridge/)) |
 | WhatsApp | Meta WhatsApp Cloud API (direct HTTPS, no SDK) |
@@ -91,7 +91,7 @@ This document is the on-ramp for anyone touching the codebase for the first time
 
   cron-job.org schedules are entered in **UTC**. The report and alert endpoints run their job with `perform_now` and return the outcome in the response body, so the cron service's execution log records whether the message was actually sent — an earlier version used `perform_later` and failed silently for a week.
 - **Gym laptop (bridge host):** Windows laptop on the gym LAN, reachable for maintenance only by SSH from the same LAN (key only). The `SpineBridge_Watchdog` scheduled task (S4U — runs before login, no stored password) starts `bridge.py` / `enroll_api.py` at power-on and every 2 minutes if they are missing; it never stops them and never touches the device. Windows Update may only restart it 23:00–05:00. Details in [biometric_bridge/README.md](biometric_bridge/README.md).
-- **Background jobs:** ActiveJob queue adapter is `:async`, so `perform_later` runs in-process on the Puma worker. There is **no Sidekiq/Redis** — see [config/application.rb:16](config/application.rb#L16).
+- **Background jobs:** with the Railway variable `SOLID_QUEUE=on`, ActiveJob uses **Solid Queue**: every `perform_later` is a row in the `solid_queue_*` tables (InnoDB), and a small worker (1 worker, 3 threads, checks once a second) runs inside the Puma process via `plugin :solid_queue` / `solid_queue_mode :async` in [config/puma.rb](config/puma.rb). A deploy or crash no longer loses a queued or delayed job; it runs once the app is back (tested: a 40-second-delayed job survived a hard kill). Without the variable, the old in-memory `:async` adapter is used. No Redis. Tables: [db/manual/20261220100000_solid_queue_tables.sql](db/manual/20261220100000_solid_queue_tables.sql).
 
 ### 1.3 External Integrations & APIs
 
@@ -393,7 +393,7 @@ lib/
 
 config/
 ├── routes.rb                         # 17 sequential Rails.application.routes.draw blocks
-├── application.rb                    # Sets queue_adapter = :async
+├── application.rb                    # queue_adapter: :solid_queue if SOLID_QUEUE=on, else :async
 ├── database.yml
 └── initializers/
     ├── session_store.rb              # cookie store, _ihm_session
@@ -681,7 +681,7 @@ This is the section to read **before** trying to "fix" anything.
 | **`session[:sess_X]` form repopulation** | `f.text_field` with model binding | Controller saves every param to `session[:sess_X]` on validation failure | Avoids re-passing failed-form data through redirects. Cleared on success. |
 | **`get_*_detail(id)` helper methods on `ApplicationController`** | Active Record associations | `get_member_detail(id)`, `get_plan_detail(id)` in views | Stand-ins for missing model associations. They're exposed via `helper_method`. |
 | **Dashboard preloads & in-memory hash maps** | Active Record's `includes(...)` | Manually-built `@members_map`, `@plans_map`, `@payments_map` keyed by string id | Without associations, this is the working pattern to avoid N+1 queries — see `DashboardController#preload_members/plans/payments`. |
-| **ActiveJob async adapter in production** | Sidekiq / GoodJob | `config.active_job.queue_adapter = :async` | One Puma worker, low job volume (≤2 batches/day). No external broker needed. ⚠️ Jobs are lost on deploy/restart while in-flight. |
+| **Solid Queue in the same database, inside Puma** | Sidekiq + Redis / separate worker service | `SOLID_QUEUE=on`, `plugin :solid_queue`, `solid_queue_mode :async` | A few dozen jobs a day: no extra service or memory, and jobs survive restarts. Threads instead of forked processes because Railway bills memory per process. Jobs rescue their own errors, so there are no automatic retries and no double WhatsApps. |
 | **Cron via `cron-job.org` + plain HTTP** | `whenever` gem / Sidekiq-cron | External HTTPS GET with `?token=` shared secret | There is no scheduler in the Railway service; external cron is the simplest fit, and its execution log doubles as the delivery record. |
 | **No bundler for JS** | esbuild / importmap / webpacker | Pre-built `public/assets/js/...` files | Carried forward; no build pipeline runs in CI. |
 | **Per-page JS file auto-loaded by controller name** | Sprockets `javascript_include_tag` per page | `<script src="…/package/<%=page_linked%>.js">` | Convention-over-configuration shortcut: `member_list_controller` ↔ `member_list.js`. |
@@ -830,7 +830,7 @@ here so the pattern is not reintroduced.
 3. ~~**String-interpolated SQL in filters.**~~ Resolved 2026-08-30: every `iswhere` filter now uses bound parameters. If you add a search box, chain `.where("col LIKE ?", ...)` — never interpolate.
 4. ~~**GET `/x_list/:id/deletes`.**~~ Resolved 2026-08-30: those routes are `delete` and `alertChecked()` submits a real form.
 5. **`generate_code` race condition.** Two simultaneous saves can produce duplicate codes. Add a unique index + retry, or use a sequence table.
-6. **`:async` ActiveJob adapter.** In-flight WhatsApp sends are lost on deploy/restart. Acceptable for the expiry job, which idempotently re-checks `trn_whatsapp_logs` on the next run; **less acceptable** for receipts, which fire once on subscription creation and have no retry.
+6. ~~**`:async` ActiveJob adapter.**~~ **Resolved by Solid Queue** once `SOLID_QUEUE=on` is set (2026-12-20). Remaining edge: a job that was mid-run when the process is killed hard is marked failed, not re-run.
 6a. **No test suite.** `test/` holds only the generated scaffolding. Everything in the 2026-08 messaging work was verified with throwaway `rails runner` scripts against the dev database. This is the single largest risk to changing the app safely.
 6b. **MyISAM under money.** A subscription and its `trn_payments` row are two writes with no transaction between them (§2.5). If the process dies in between, the subscription exists and the payment does not, silently. Converting the `trn_*` tables to InnoDB is mostly mechanical and worth doing.
 6c. **Timezone discipline.** Never assign `Time.zone = …` in a request. It is thread-local and Puma reuses threads, so it leaks into whichever request runs next on that thread — this corrupted 146 attendance rows by +5:30 before it was found. Use `Time.current.in_time_zone(IST_ZONE)` and parse device timestamps explicitly with `ActiveSupport::TimeZone['Asia/Kolkata']`.
@@ -842,7 +842,7 @@ here so the pattern is not reintroduced.
 11. ~~**Bridge authentication is still in soft mode.**~~ Resolved 2026-12-19: the gym laptop sends the token and `BIOMETRIC_AUTH_ENFORCE=true` is on. The Meta webhook signature check and the ADMS serial allow-list were switched on the same day.
 12. **`ms_status` is unreliable and has one consumer.** 270 rows read `ACTIVE` while already past `ms_end_date`. Nothing that matters trusts it: gate access, list filters and reports all compute from `ms_end_date`. Only the "expired" reminder reads it, and it does so deliberately — see §5.
 13a. **Enrolment vs. the minute sync.** `enroll_api.py` and `sync_access.py` both use the device without coordinating, so an enrolment that overlaps a sync may fail and need a retry. Accepted for now; the fix is a flag file the sync checks.
-13b. **Auto-reply/forward runs on `:async`.** A deploy in the 30 s before a forward fires drops that forward (the message is still in the inbox).
+13b. ~~**Auto-reply/forward runs on `:async`.**~~ Resolved with Solid Queue: the 30-second-delayed forward is stored in MySQL and fires after a deploy.
 13. **`escape_data_string` in `application_controller.rb`** contains `if type == 'DT' || 'NB'`, which is always true. Dead code with no callers, but it produces a Ruby warning on every boot.
 
 ---

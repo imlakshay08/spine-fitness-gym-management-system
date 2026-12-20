@@ -1,0 +1,22 @@
+# Solid Queue: who picks jobs up and how often (only used when SOLID_QUEUE=on).
+# The gym sends a few dozen jobs a day, so one worker with 3 threads is plenty.
+# Workers check for new jobs once a second instead of the default ten times a
+# second: a WhatsApp leaving one second later makes no difference, and it keeps
+# the database quiet.
+default: &default
+  dispatchers:
+    - polling_interval: 1
+      batch_size: 500
+  workers:
+    - queues: "*"
+      threads: 3
+      polling_interval: 1
+
+development:
+  <<: *default
+
+test:
+  <<: *default
+
+production:
+  <<: *default

@@ -54,3 +54,12 @@ environment ENV.fetch("RAILS_ENV") { "development" }
 
 # Allow puma to be restarted by `rails restart` command.
 plugin :tmp_restart
+
+# Run the Solid Queue job worker inside this Puma process (as threads, not
+# extra processes): the gym sends a few dozen jobs a day, so one small worker
+# is plenty and Railway bills no extra memory. Same switch as
+# config/application.rb.
+if ENV['SOLID_QUEUE'].to_s.strip.downcase == 'on'
+  plugin :solid_queue
+  solid_queue_mode :async
+end

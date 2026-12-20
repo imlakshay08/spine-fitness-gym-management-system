@@ -14,6 +14,10 @@ gem "mysql2", "~> 0.5"
 
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 5.0"
+
+# Background jobs stored in MySQL, so a restart or deploy does not lose them.
+# Off until SOLID_QUEUE=on in Railway; see config/application.rb.
+gem "solid_queue", "~> 1.1"
 gem 'rest-client'
 # Use JavaScript with ESM import maps [https://github.com/rails/importmap-rails]
 gem "importmap-rails"
