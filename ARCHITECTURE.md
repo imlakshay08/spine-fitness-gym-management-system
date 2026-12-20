@@ -259,7 +259,7 @@ All "foreign keys" are stored as `varchar(4)`/`varchar(5)` strings, **not intege
 
 ### 2.5 Storage Engine
 
-Most tables use **`ENGINE=MyISAM`** (not InnoDB). This is intentional and inherited from the ERP base. Consequences:
+**All tables are InnoDB** since 2026-12-20 ([db/manual/20261220160000_myisam_to_innodb.sql](db/manual/20261220160000_myisam_to_innodb.sql); converted in about a second, checksums identical before and after). Before that, 17 business tables were MyISAM, inherited from the ERP base. Notes that still apply:
 - No transactions across these tables.
 - No row-level locking.
 - No FK constraints (which is fine, because they aren't defined anywhere anyway).
@@ -668,7 +668,7 @@ This is the section to read **before** trying to "fix" anything.
 | **Empty model classes** | `has_many`, `validates`, scopes | Two-line stubs | Business logic was historically procedural in the ERP base; the gym product never reorganised. |
 | **String foreign keys** (`varchar(4)`) | `bigint`, `belongs_to` | `ms_member_id varchar(5)`, `att_member_id varchar(4)` | Inherited column types; never migrated. Joins use `.to_s` / `.to_i` casts in Ruby. |
 | **No DB foreign keys / no constraints** | `add_foreign_key`, NOT NULL FKs | None | Speed, MyISAM, and tolerance for partial data from the legacy import. |
-| **MyISAM engine** | InnoDB | `mst_members_lists`, `trn_member_subscriptions`, etc. on MyISAM | Inherited; never changed. No transactions anyway since logic is procedural. |
+| ~~**MyISAM engine**~~ | InnoDB | Converted 2026-12-20 | New subscriptions and dues payments now save inside a transaction (all or nothing). |
 | **MD5 password hashing** | `has_secure_password` (bcrypt) | `Digest::MD5.hexdigest(params[:userPassword])` ([login_controller.rb:17](app/controllers/login_controller.rb#L17)) | Inherited. **Should be migrated to bcrypt.** Treat the existing `users.userpassword` field as legacy. |
 | **CSRF disabled site-wide** | `protect_from_forgery` on | Every controller has `skip_before_action :verify_authenticity_token` | Because the same controllers serve both `.html.erb` forms and AJAX/JSON endpoints, and `ajax_process` doesn't include a CSRF token. |
 | **String-interpolated SQL filters** | `where(field: value)` | `iswhere = "mmbr_code LIKE '%#{filter}%'"` then `Model.where(iswhere)` | Quick-and-dirty filter building. **This is SQL-injection-shaped** if user input ever lands directly in `iswhere`. Most filters are bounded (admin-only UI, integer params, etc.) but anything coming from `params[:search]` should be reviewed. |
@@ -688,7 +688,7 @@ This is the section to read **before** trying to "fix" anything.
 | **`page_linked` rename**: dashboard → `dashboard_liv` | n/a | One-off rename in `ApplicationController#page_linked` | Likely historical from a "live dashboard" rename; left in. |
 | **MD5 `app.js` cache buster `?v=<%= Time.now.to_i %>`** | Asset fingerprinting | Append timestamp on every render | Asset pipeline isn't running, so this is the manual cache buster. Forces re-download every page load. |
 | **The Interakt → Meta migration is half-undone** | n/a | `wl_interakt_msg_id` now stores Meta `wamid`, the Interakt controller still exists | Column was kept to avoid an ALTER on a busy table. Treat it as "wa_message_id" semantically. |
-| **`ENGINE=MyISAM` mixed with InnoDB** | Pick one | System tables InnoDB, business tables MyISAM | Inherited base used MyISAM; new system tables created later defaulted to InnoDB. |
+| ~~**`ENGINE=MyISAM` mixed with InnoDB**~~ | Pick one | All InnoDB since 2026-12-20 | |
 | **`mbm_finger_template` as JSON-in-LONGTEXT** | Active Storage / dedicated blob | `mapping.update(mbm_finger_template: params[:templates].to_json)` | Keeps the entire stack stateful in MySQL — no S3/Active Storage dependency. Acceptable because templates are small (a few KB) and only ~200 of them exist. |
 | **A cron endpoint that must never be scheduled** | Run every job you write | `/cron/sync_subscription_status` exists and is deliberately left off the schedule | See below. |
 
@@ -832,7 +832,7 @@ here so the pattern is not reintroduced.
 5. **`generate_code` race condition.** Two simultaneous saves can produce duplicate codes. Add a unique index + retry, or use a sequence table.
 6. ~~**`:async` ActiveJob adapter.**~~ **Resolved by Solid Queue** once `SOLID_QUEUE=on` is set (2026-12-20). Remaining edge: a job that was mid-run when the process is killed hard is marked failed, not re-run.
 6a. **No test suite.** `test/` holds only the generated scaffolding. Everything in the 2026-08 messaging work was verified with throwaway `rails runner` scripts against the dev database. This is the single largest risk to changing the app safely.
-6b. **MyISAM under money.** A subscription and its `trn_payments` row are two writes with no transaction between them (§2.5). If the process dies in between, the subscription exists and the payment does not, silently. Converting the `trn_*` tables to InnoDB is mostly mechanical and worth doing.
+6b. ~~**MyISAM under money.**~~ **Resolved 2026-12-20:** all tables are InnoDB, and `member_subscriptions#create` and `#collect_payment` wrap their two writes in a transaction (`create!`/`update!`); on failure nothing is saved and staff see a clear message. Old zero dates (`0000-00-00`) remain in some rows; strict MySQL rejects new ones.
 6c. **Timezone discipline.** Never assign `Time.zone = …` in a request. It is thread-local and Puma reuses threads, so it leaks into whichever request runs next on that thread — this corrupted 146 attendance rows by +5:30 before it was found. Use `Time.current.in_time_zone(IST_ZONE)` and parse device timestamps explicitly with `ActiveSupport::TimeZone['Asia/Kolkata']`.
 6d. **`sql_mode` differs between dev and production.** Local WAMP runs with an empty `sql_mode`; production is strict. A migration that passes locally can fail on production with `Incorrect datetime value: '0000-00-00'`. Test schema changes against a strict session, and keep the hand-run SQL in [db/manual/](db/manual/).
 7. **`ErpModule::Common` references non-existent models.** Some methods will `NameError` if accidentally called. Treat the module as dead code except for the few methods (`get_local_dated`, `formatted_times`) actually in use.
